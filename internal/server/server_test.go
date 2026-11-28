@@ -590,3 +590,69 @@ func TestDashboardBadges(t *testing.T) {
 		t.Fatal("per-user failure must flag exactly this user")
 	}
 }
+
+// TestMaybeRenewEnableQuotaRemoved: removing a disabled user's quota in the
+// edit form must re-enable them. Previously only a RAISED quota re-enabled;
+// an empty quota (removal) left the user disabled forever.
+func TestMaybeRenewEnableQuotaRemoved(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "panel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := &Server{Store: st} // maybeRenewEnable only touches the store
+
+	ifc := &store.Interface{Name: "wg0", Device: "wg0", ListenPort: 7745,
+		PrivateKey: "p", PublicKey: "p", Address: "10.7.0.1/24",
+		IPv4CIDR: "10.7.0.0/24", Enabled: 1}
+	ifc.ID, err = st.CreateInterface(ifc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := &store.Peer{InterfaceID: ifc.ID, Name: "q", PublicKey: "PKQ",
+		AllowedIPs: "10.7.0.5/32", IPv4Address: "10.7.0.5", Enabled: 0}
+	peer.ID, err = st.CreatePeer(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// quota-disabled last month
+	prev := time.Now().AddDate(0, -1, 0).Format("2006-01")
+	if err := st.SetSetting("quota_off:"+strconv.FormatInt(peer.ID, 10), prev); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) quota REMOVED -> must re-enable (the fixed case)
+	p := *peer
+	p.QuotaBytes = 0
+	if !s.maybeRenewEnable(&p) {
+		t.Fatal("removing the quota of a quota-disabled user must re-enable them")
+	}
+
+	// 2) quota RAISED above usage -> re-enable (existing behavior)
+	p2 := *peer
+	p2.QuotaBytes = 1024 * 1024 * 1024
+	if !s.maybeRenewEnable(&p2) {
+		t.Fatal("raising the quota above the month usage must re-enable")
+	}
+
+	// 3) quota raised but usage still above it -> stay disabled
+	day := time.Now().Format("2006-01-02")
+	if err := st.UpsertTraffic(peer.ID, day, 2*1024*1024*1024, 0); err != nil {
+		t.Fatal(err)
+	}
+	if s.maybeRenewEnable(&p2) {
+		t.Fatal("usage above the raised quota must keep the user disabled")
+	}
+
+	// 4) manually disabled (no marker) -> never touched
+	p3 := *peer
+	p3.QuotaBytes = 0
+	if err := st.SetSetting("quota_off:"+strconv.FormatInt(peer.ID, 10), ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.maybeRenewEnable(&p3) {
+		t.Fatal("a manually disabled user (no marker) must never be auto-enabled")
+	}
+}

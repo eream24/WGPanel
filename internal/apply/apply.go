@@ -76,6 +76,12 @@ func toWGPeers(peers []store.Peer) []wg.PeerConf {
 	return out
 }
 
+// maxTcRules bounds the per-user rule sequence numbers so every generated
+// tc classid and handle stays inside the 16-bit fields tc accepts
+// (see tcClassID/tcFqHandle in package wg). 0x7000 rules leave plenty of
+// headroom: class 1:8000 and handle f000: at the extreme.
+const maxTcRules = 0x7000
+
 // speedLimits collects the per-user tc shaping rules of enabled peers.
 func speedLimits(peers []store.Peer) []wg.TcLimit {
 	out := make([]wg.TcLimit, 0, len(peers))
@@ -84,6 +90,12 @@ func speedLimits(peers []store.Peer) []wg.TcLimit {
 		p := &peers[i]
 		if p.SpeedMbps <= 0 || p.IPv4Address == "" {
 			continue
+		}
+		if seq >= maxTcRules {
+			// Unreachable in practice (28,672 limited users) — the
+			// remaining users stay unlimited instead of producing
+			// handles tc would reject.
+			break
 		}
 		seq++
 		out = append(out, wg.TcLimit{

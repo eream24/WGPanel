@@ -1,10 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -71,7 +74,10 @@ func scanPeer(row interface{ Scan(...any) error }) (*Peer, error) {
 // ErrNotFound is returned when a row does not exist.
 var ErrNotFound = errors.New("not found")
 
-// ListPeers returns all peers of an interface ordered by IPv4 address.
+// ListPeers returns all peers of an interface ordered by tunnel IPv4 —
+// NUMERICALLY (10.7.0.2 before 10.7.0.10). The SQL column is text, so the
+// previous plain `ORDER BY ipv4_address` compared strings and got the
+// numeric order wrong. Unparsable addresses keep string order at the end.
 func (s *Store) ListPeers(ifaceID int64) ([]Peer, error) {
 	rows, err := s.DB.Query(`SELECT `+peerCols+` FROM peers WHERE interface_id = ? ORDER BY ipv4_address`, ifaceID)
 	if err != nil {
@@ -86,7 +92,42 @@ func (s *Store) ListPeers(ifaceID int64) ([]Peer, error) {
 		}
 		out = append(out, *p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sortPeersByTunnelIP(out)
+	return out, nil
+}
+
+// ipv4Key parses the host part of a tunnel address (with or without /prefix)
+// into a comparable 32-bit number.
+func ipv4Key(s string) (uint32, bool) {
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	ip := net.ParseIP(strings.TrimSpace(s))
+	v4 := ip.To4()
+	if v4 == nil {
+		return 0, false
+	}
+	return uint32(v4[0])<<24 | uint32(v4[1])<<16 | uint32(v4[2])<<8 | uint32(v4[3]), true
+}
+
+func sortPeersByTunnelIP(peers []Peer) {
+	slices.SortStableFunc(peers, func(a, b Peer) int {
+		ka, oka := ipv4Key(a.IPv4Address)
+		kb, okb := ipv4Key(b.IPv4Address)
+		if oka && okb {
+			if ka != kb {
+				return cmp.Compare(ka, kb)
+			}
+			return strings.Compare(a.Name, b.Name)
+		}
+		if c := strings.Compare(a.IPv4Address, b.IPv4Address); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
 }
 
 // GetPeer loads one peer by id.

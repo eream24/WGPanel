@@ -344,8 +344,14 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	token := auth.RandomToken(32)
 	csrf := auth.RandomToken(32)
 	hours, _ := s.Store.GetIntSetting(store.KeySessionHours, 24)
+	// Clamp on READ too: the write path caps the value, but a huge legacy
+	// value from an older version would overflow hours*time.Hour below and
+	// expire every new session instantly (nobody could log in).
 	if hours < 1 {
 		hours = 24
+	}
+	if hours > store.MaxSessionHours {
+		hours = store.MaxSessionHours
 	}
 	if err := s.Store.CreateSession(token, admin.ID, csrf, time.Duration(hours)*time.Hour); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

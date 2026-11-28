@@ -182,6 +182,15 @@ func (p *Poller) tick(now time.Time) {
 				}
 				continue
 			}
+			if !d.CountersOK {
+				// Corrupted kernel counters (unparseable/negative rx or tx):
+				// treat the sample as missing and KEEP the previous baseline.
+				// Counting the zeros would make the next good sample book
+				// the peer's WHOLE counter again — double-booked traffic.
+				p.Log.Printf("poller: %s: corrupted counters for %s (rx=%d tx=%d) — sample skipped",
+					ifc.Device, peer.Name, d.RxBytes, d.TxBytes)
+				continue
+			}
 
 			drx, nrx := wg.Accumulate(peer.LastRxRaw, d.RxBytes)
 			dtx, ntx := wg.Accumulate(peer.LastTxRaw, d.TxBytes)
@@ -334,6 +343,9 @@ func (p *Poller) maybePrune(now time.Time) {
 	keep, _ := p.Store.GetIntSetting(store.KeyKeepDailyDays, 0)
 	if keep <= 0 {
 		return
+	}
+	if keep > store.MaxKeepDailyDays {
+		keep = store.MaxKeepDailyDays // defense vs. an overflowed legacy value
 	}
 	cutoff := now.AddDate(0, 0, -int(keep)).Format("2006-01-02")
 	n, err := p.Store.PruneTrafficOlderThan(cutoff)

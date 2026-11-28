@@ -64,12 +64,15 @@ sighting sets the baseline and does not count pre-existing traffic.
   per-user QR code, config download/copy, reset traffic stats
 - Quotas: monthly quota in GB (per calendar month, from `traffic_daily`) — auto-disable when
   reached; the quota bar turns amber at 90% and red at 100%
-- Expiry: per-user date — auto-disable after it passes; renewing the expiry (or raising the
-  quota) of an auto-disabled user re-enables it automatically — manually disabled users are
-  never touched
-- Speed limits: optional per-user bandwidth cap in Mbit/s (`tc` HTB shaping for
-  server→user, ingress policing for user→server); 0/empty = unlimited (default).
-  Applied after every reconcile; failures are logged without breaking the tunnel
+- Expiry: per-user date — auto-disable after it passes; renewing the expiry (or raising or
+  removing the quota) of an auto-disabled user re-enables it automatically — manually disabled
+  users are never touched
+- Speed limits: optional per-user bandwidth cap in Mbit/s (`tc` HTB class per user with an
+  `fq_codel` child queue for server→user, ingress policing for user→server); 0/empty = unlimited
+  (default). Applied idempotently — an unchanged tree is only probed, never rebuilt — and
+  failures are logged as a badge without breaking the tunnel. With no limits defined the panel
+  removes ONLY its own tree; qdiscs from your PostUp hooks (CAKE, netem, your own HTB/ingress)
+  are left alone
 - Multi-interface support (e.g. run a parallel `wg1` for testing before switching production)
 - AmneziaWG: interface-level obfuscation params + per-client overrides (Jc/Jmin/Jmax/I1..I5),
   client configs include the params for the AmneziaWG app

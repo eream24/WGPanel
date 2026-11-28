@@ -20,7 +20,7 @@ func (s *Store) GetSetting(key, def string) (string, error) {
 
 func (s *Store) SetSetting(key, value string) error {
 	_, err := s.DB.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
 	return err
 }
 
@@ -53,4 +53,13 @@ const (
 	KeyKeepDailyDays    = "keep_daily_days"
 	KeyLastSyncError    = "last_sync_error"
 	KeyLastSyncAt       = "last_sync_at"
+)
+
+// Hard caps for numeric settings. Without them a huge value overflows the
+// arithmetic performed on top (hours*time.Hour for the session length,
+// now.AddDate(0,0,-days) for pruning) and can make log-in impossible or
+// prune the wrong window.
+const (
+	MaxSessionHours  int64 = 8760  // 1 year of login sessions is more than enough
+	MaxKeepDailyDays int64 = 36500 // 100 years of daily stats
 )

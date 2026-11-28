@@ -351,13 +351,18 @@ func (s *Server) maybeRenewEnable(p *store.Peer) bool {
 			return true
 		}
 	case "quota":
+		if p.QuotaBytes == 0 {
+			// The admin REMOVED the quota entirely — the cause of the
+			// disable is gone, so the peer comes back. (Previously only
+			// a raised-but-still-existing quota re-enabled; removing
+			// the quota left the user disabled forever.)
+			return true
+		}
 		// quota raised above the current month usage
-		if p.QuotaBytes > 0 {
-			ym := time.Now().Format("2006-01")
-			used, err := s.Store.MonthUsage(p.ID, ym)
-			if err == nil && used < p.QuotaBytes {
-				return true
-			}
+		ym := time.Now().Format("2006-01")
+		used, err := s.Store.MonthUsage(p.ID, ym)
+		if err == nil && used < p.QuotaBytes {
+			return true
 		}
 	}
 	return false
@@ -490,6 +495,20 @@ func (s *Server) handleSettingsGeneral(w http.ResponseWriter, r *http.Request) {
 			_ = s.Store.SetIntSetting(key, def)
 		}
 	}
+	// setIntClamp accepts values in [min, max]; anything else falls back to
+	// def. Max matters: an uncapped session length overflows hours*time.Hour
+	// at log-in (sessions instantly expired = nobody can log in) and an
+	// uncapped prune window overflows the date arithmetic.
+	setIntClamp := func(key string, def, min, max int64, v string) {
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && n >= min {
+			if n > max {
+				n = max
+			}
+			_ = s.Store.SetIntSetting(key, n)
+		} else {
+			_ = s.Store.SetIntSetting(key, def)
+		}
+	}
 	epHost := strings.TrimSpace(r.FormValue("endpoint_host"))
 	defDNS := strings.TrimSpace(r.FormValue("default_dns"))
 	defAllowed := strings.TrimSpace(r.FormValue("default_allowed_ips"))
@@ -505,8 +524,8 @@ func (s *Server) handleSettingsGeneral(w http.ResponseWriter, r *http.Request) {
 	setInt(store.KeyClientMTU, 0, r.FormValue("default_mtu"))
 	setInt(store.KeyClientKeepalive, 0, r.FormValue("default_keepalive"))
 	setIntMin(store.KeyOnlineThreshold, 180, 1, r.FormValue("online_threshold"))
-	setIntMin(store.KeySessionHours, 24, 1, r.FormValue("session_hours"))
-	setInt(store.KeyKeepDailyDays, 0, r.FormValue("keep_daily_days"))
+	setIntClamp(store.KeySessionHours, 24, 1, store.MaxSessionHours, r.FormValue("session_hours"))
+	setIntClamp(store.KeyKeepDailyDays, 0, 0, store.MaxKeepDailyDays, r.FormValue("keep_daily_days"))
 
 	ps := atoiDefault(r.FormValue("poll_seconds"), 15)
 	if ps < 5 {

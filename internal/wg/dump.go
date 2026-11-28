@@ -26,6 +26,11 @@ type PeerDump struct {
 	RxBytes       int64
 	TxBytes       int64
 	Keepalive     int
+	// CountersOK is false when rx/tx could not be parsed (or are negative):
+	// the traffic sample is unusable. Callers must treat the peer as not
+	// seen in this poll — silently counting zeros would make the NEXT
+	// good sample book the WHOLE counter again as new traffic.
+	CountersOK bool
 }
 
 // ParseDump parses the tab-separated output of `wg show <dev> dump`.
@@ -50,8 +55,8 @@ func ParseDump(out string) (*InterfaceDump, []PeerDump, error) {
 			return nil, nil, fmt.Errorf("wg dump: bad peer line %q", line)
 		}
 		hs, _ := strconv.ParseInt(f[4], 10, 64)
-		rx, _ := strconv.ParseInt(f[5], 10, 64)
-		tx, _ := strconv.ParseInt(f[6], 10, 64)
+		rx, rxErr := strconv.ParseInt(f[5], 10, 64)
+		tx, txErr := strconv.ParseInt(f[6], 10, 64)
 		ka, _ := strconv.Atoi(f[7])
 		peers = append(peers, PeerDump{
 			PublicKey:     f[0],
@@ -62,6 +67,7 @@ func ParseDump(out string) (*InterfaceDump, []PeerDump, error) {
 			RxBytes:       rx,
 			TxBytes:       tx,
 			Keepalive:     ka,
+			CountersOK:    rxErr == nil && txErr == nil && rx >= 0 && tx >= 0,
 		})
 	}
 	if ifc == nil {

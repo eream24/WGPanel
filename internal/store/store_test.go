@@ -276,3 +276,38 @@ func assertMigrated(t *testing.T, s *Store) {
 		t.Fatalf("speed_mbps column not usable: %v", err)
 	}
 }
+
+// TestListPeersNumericOrder: tunnel IPs must sort NUMERICALLY (10.7.0.2
+// before 10.7.0.10) — the text column's string order is wrong.
+func TestListPeersNumericOrder(t *testing.T) {
+	s := openTest(t)
+	ifc := &Interface{Name: "wg0", Device: "wg0", ListenPort: 7745,
+		PrivateKey: "p", PublicKey: "p", Address: "10.7.0.1/24",
+		IPv4CIDR: "10.7.0.0/24", Enabled: 1}
+	id, err := s.CreateInterface(ifc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ips := []string{"10.7.0.10", "10.7.0.2", "10.7.0.100", "10.7.0.9"}
+	for i, ip := range ips {
+		if _, err := s.CreatePeer(&Peer{InterfaceID: id, Name: "u" + ip,
+			PublicKey: "PK" + ip, AllowedIPs: ip + "/32", IPv4Address: ip,
+			Enabled: 1, LastRxRaw: -1, LastTxRaw: -1}); err != nil {
+			t.Fatal(err)
+		}
+		_ = i
+	}
+	peers, err := s.ListPeers(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"10.7.0.2", "10.7.0.9", "10.7.0.10", "10.7.0.100"}
+	if len(peers) != len(want) {
+		t.Fatalf("got %d peers, want %d", len(peers), len(want))
+	}
+	for i, p := range peers {
+		if p.IPv4Address != want[i] {
+			t.Fatalf("position %d = %s, want %s (string order bug)", i, p.IPv4Address, want[i])
+		}
+	}
+}

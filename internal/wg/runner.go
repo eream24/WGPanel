@@ -294,22 +294,70 @@ func (r *Runner) ApplySpeedLimits(device string, limits []TcLimit) TcResult {
 	return res
 }
 
+// tcClassID is the HTB class minor id of per-user rule number seq.
+// Minor must stay inside 16 bits (tc classids/handles are 16-bit fields —
+// verified against the iproute2 sources): 0x1000+seq <= 0xFFFF for
+// seq <= 0xEFFF.
+func tcClassID(seq int) string { return fmt.Sprintf("1:%x", 0x1000+seq) }
+
+// tcFqHandle is the fq_codel child qdisc handle of per-user rule seq.
+// The handle is the MAJOR number alone and must fit 16 bits: 0x8000+seq
+// <= 0xFFFF for seq <= 0x7FFF. (The previous version built "88001:" by
+// string-gluing a '8' in front of the hex — a 20-bit number tc rejects,
+// so every per-user rule failed and NO user filter was ever installed.)
+func tcFqHandle(seq int) string { return fmt.Sprintf("%x:", 0x8000+seq) }
+
+// tcQdiscShow returns `tc qdisc show dev X` output; on any failure it
+// returns "", which callers treat as "unknown tree — do not modify".
+func tcQdiscShow(device string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), toShort)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tc", "qdisc", "show", "dev", device).Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
 // rebuildTcTree tears the shaping tree down and recreates it from limits.
 // Per-rule failures never abort the loop — every other user keeps its limit
 // and the failing rule is reported back for the UI badge.
+//
+// With ZERO desired limits it only removes the tree the panel itself built:
+// qdiscs the admin installed via PostUp hooks (their own root HTB with a
+// different default class, CAKE, netem, an own ingress rule ...) must
+// survive a panel that runs with no per-user limits.
 func (r *Runner) rebuildTcTree(device string, limits []TcLimit) TcResult {
 	res := TcResult{UserErr: map[string]string{}}
 
-	// Always start from a clean slate so removed limits disappear too.
-	_ = run(toShort, "tc", "qdisc", "del", "dev", device, "root")
-	_ = run(toShort, "tc", "qdisc", "del", "dev", device, "ingress")
 	if len(limits) == 0 {
+		show := tcQdiscShow(device)
+		// The panel's root HTB always uses default class 1000; anything
+		// else (or a non-HTB root) belongs to the admin's own setup.
+		rootOurs := strings.Contains(show, "qdisc htb") && strings.Contains(show, "default 1000")
+		hasIngress := strings.Contains(show, "qdisc ingress")
+		// The panel always pairs ingress with its root tree, so either a
+		// remembered applied set or the root signature marks ingress ours.
+		ingressOurs := len(r.tcApplied[device]) > 0 || rootOurs
+		if rootOurs {
+			_ = run(toShort, "tc", "qdisc", "del", "dev", device, "root")
+		}
+		if ingressOurs && hasIngress {
+			_ = run(toShort, "tc", "qdisc", "del", "dev", device, "ingress")
+		}
 		return res
 	}
+
+	// Limits wanted: the panel owns root + ingress — full rebuild so
+	// removed per-user rules disappear too.
+	_ = run(toShort, "tc", "qdisc", "del", "dev", device, "root")
+	_ = run(toShort, "tc", "qdisc", "del", "dev", device, "ingress")
 	if err := run(toShort, "tc", "qdisc", "replace", "dev", device, "root", "handle", "1:", "htb", "default", "1000"); err != nil {
 		res.TreeErr = fmt.Sprintf("tc qdisc root: %v", err)
 		return res
 	}
+	// The root replace implicitly deleted any child qdiscs of the previous
+	// tree; the catch-all and per-user classes are (re)created below.
 	// catch-all class for unshaped traffic (no user limit = full line rate)
 	if err := run(toShort, "tc", "class", "add", "dev", device, "parent", "1:", "classid", "1:1000", "htb", "rate", "10gbit", "ceil", "10gbit"); err != nil {
 		res.TreeErr = fmt.Sprintf("tc class default: %v", err)
@@ -336,8 +384,8 @@ func (r *Runner) rebuildTcTree(device string, limits []TcLimit) TcResult {
 // applyTcRule installs the shaping rules of ONE user: HTB class + fq_codel
 // child queue (download) and ingress police (upload).
 func (r *Runner) applyTcRule(device string, l TcLimit) error {
-	classID := fmt.Sprintf("1:%x", 0x1000+l.SeqNo)
-	handle := fmt.Sprintf("8%x:", 0x8000+l.SeqNo)
+	classID := tcClassID(l.SeqNo)
+	handle := tcFqHandle(l.SeqNo)
 	rate := fmt.Sprintf("%dmbit", l.Mbps)
 	if err := run(toShort, "tc", "class", "add", "dev", device, "parent", "1:", "classid", classID, "htb", "rate", rate, "ceil", rate); err != nil {
 		return fmt.Errorf("tc class %s: %w", classID, err)
@@ -457,6 +505,7 @@ func (r *Runner) mockDump(device string) (*InterfaceDump, []PeerDump, error) {
 			LastHandshake: mp.hs,
 			RxBytes:       mp.rx,
 			TxBytes:       mp.tx,
+			CountersOK:    true,
 		})
 	}
 	return &InterfaceDump{PrivateKey: "mock", PublicKey: "mock", ListenPort: 51820}, peers, nil

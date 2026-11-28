@@ -51,6 +51,7 @@
       </button>
     </div>
     {{if .Flash}}<div class="flash ok">{{.Flash}}</div>{{end}}
+    {{if .FlashWarn}}<div class="flash warn">{{.FlashWarn}}</div>{{end}}
     {{if .FlashErr}}<div class="flash err">{{.FlashErr}}</div>{{end}}
     {{template "content" .}}
     <footer class="footer">WGPanel — persistent WireGuard / AmneziaWG user management</footer>

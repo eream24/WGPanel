@@ -42,6 +42,52 @@
       return Math.floor(d / 86400) + "d ago";
     }
 
+    // ---- AWG parameter wizard: fill the interface form with random values
+    // that satisfy every documented AmneziaWG constraint. The SAME
+    // constraints are enforced again server-side on save.
+    //   Jc 4-12 (recommended range), Jmin < Jmax <= 1280,
+    //   S1..S4 15-150 with S2 != S1 + 56 (init 148+S1 and response 92+S2
+    //   must not share one total packet size), H1..H4 pairwise distinct and
+    //   inside 5..2147483647.
+    var awgBtn = document.getElementById("awg-random");
+    if (awgBtn) {
+      awgBtn.addEventListener("click", function () {
+        var card = awgBtn.closest("fieldset");
+        if (!card) return;
+        function randInt(lo, hi) { return lo + Math.floor(Math.random() * (hi - lo + 1)); }
+        function set(name, v) {
+          var el = card.querySelector('input[name="' + name + '"]');
+          if (el) el.value = String(v);
+        }
+        var jc = randInt(4, 12);
+        var jmin = randInt(40, 400);
+        var jmax = Math.min(1280, jmin + randInt(200, 880));
+        var s1 = randInt(15, 150);
+        var s2 = randInt(15, 150);
+        if (s2 === s1 + 56) s2 = s2 === 150 ? 149 : s2 + 1;
+        var s3 = randInt(15, 150);
+        var s4 = randInt(15, 150);
+        var headers = [];
+        while (headers.length < 4) {
+          var h = randInt(5, 2147483647);
+          if (headers.indexOf(h) < 0) headers.push(h);
+        }
+        set("jc", jc);
+        set("jmin", jmin);
+        set("jmax", jmax);
+        set("s1", s1);
+        set("s2", s2);
+        set("s3", s3);
+        set("s4", s4);
+        set("h1", headers[0]);
+        set("h2", headers[1]);
+        set("h3", headers[2]);
+        set("h4", headers[3]);
+        awgBtn.textContent = "Generated — review and save";
+        setTimeout(function () { awgBtn.textContent = "Generate random valid values"; }, 2500);
+      });
+    }
+
     // ---- confirm dialogs on dangerous forms ----
     document.addEventListener("submit", function (e) {
       var f = e.target;

@@ -132,7 +132,7 @@ Variables you may want to change:
 | `BUILD` | `true` | `docker build` before start; set `false` to reuse the image |
 | `RECREATE` | `true` | remove an existing `wgpanel` container first |
 | `AUTO_IMPORT` | `true` | automatic first-boot migration (see below) |
-| `RESET_PANEL_DB` | `false` | archive `panel.db` once and re-import from scratch |
+| `RESET_PANEL_DB` | `false` | archive `panel.db` once and re-import from scratch (also clears the `.panel-imported` marker so auto-import can actually run again) |
 | `VPN_NETWORK` / `VPN_IP` | `VPN` / `172.20.20.10` | docker network / static IP |
 | `WG_PORT` / `UI_PORT` | `7745` / `51821` | UDP (unchanged) / TCP web panel |
 | `OLD_CONTAINER` | `wg-easy` | conflict guard; keep it stopped for rollback |
@@ -273,7 +273,8 @@ very first import. Watch the summary: `docker logs -f wgpanel` →
 
 For a clean re-migration set `RESET_PANEL_DB=true` for one run: `panel.db` is archived
 (`panel.db.backup-<timestamp>`) and re-imported from `wg-easy.db`. Traffic history resets
-to zero. Keys/PSKs/IPs are unchanged. Set it back to `false` afterwards.
+to zero. Keys/PSKs/IPs are unchanged. The `.panel-imported` marker is removed too, so the
+fresh auto-import really happens. Set it back to `false` afterwards.
 
 A manual `docker exec wgpanel /app/wgpanel import --force --wg-easy-db /etc/wireguard/wg-easy.db --conf /etc/wireguard/wg0.conf`
 still works for surgical re-imports.

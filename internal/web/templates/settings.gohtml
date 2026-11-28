@@ -47,6 +47,7 @@
   </div>
   <form method="post" action="/settings/interface/{{.ID}}" class="grid-form">
     <input type="hidden" name="csrf" value="{{$root.CSRF}}">
+    <input type="hidden" name="back" value="/settings">
     <div class="grid2">
       <label>Logical name<input name="name" value="{{.Name}}" class="input"></label>
       <label>Device (kernel device, immutable)<input name="device" value="{{.Device}}" class="input" readonly></label>
@@ -85,6 +86,8 @@
         <label>I4<input name="i4" value="{{.I4}}" class="input"></label>
         <label>I5<input name="i5" value="{{.I5}}" class="input"></label>
       </div>
+      <div class="row-end"><button type="button" class="btn sm" id="awg-random">Generate random valid values</button></div>
+      <p class="muted small">Saved values are validated against the AmneziaWG constraints (Jc 0–128, Jmin &lt; Jmax ≤ 1280, S 15–150 and S2 ≠ S1+56, H1–H4 must not overlap). “Generate” fills every field with fresh random values that satisfy all constraints — every user must download their config again afterwards, because client configs are rebuilt from these values on download.</p>
     </fieldset>
     <div class="grid2">
       <label>PreUp<textarea name="pre_up" rows="2" class="input">{{.PreUp}}</textarea></label>
@@ -96,6 +99,14 @@
     </div>
     <div class="row-end"><button class="btn primary" type="submit">Save interface</button></div>
   </form>
+  <div class="row wrap gap restart-row">
+    <form method="post" action="/settings/interface/{{.ID}}/restart">
+      <input type="hidden" name="csrf" value="{{$root.CSRF}}">
+      <input type="hidden" name="back" value="/settings">
+      <button class="btn warn">Restart interface</button>
+    </form>
+    <p class="muted small restart-note">Briefly disconnects every user of this interface: it fully brings the device down and up again, so changes to Address, MTU and the Up/Down hooks take effect (“syncconf” cannot change those). Always save first — restart applies what is stored in the database.</p>
+  </div>
 </section>
 {{end}}
 

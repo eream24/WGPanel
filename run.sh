@@ -123,6 +123,13 @@ if [ "$RESET_PANEL_DB" = "true" ] && [ -f "$CONFIG_DIR/panel.db" ]; then
       mv "$CONFIG_DIR/$f" "$CONFIG_DIR/$f.backup-$STAMP"
     fi
   done
+  # The import-guard marker must go too: it exists exactly to stop auto-import
+  # from re-running, and it would otherwise defeat the reset that was just
+  # performed (panel.db wiped but the panel refuses to import and stays empty).
+  if [ -f "$CONFIG_DIR/.panel-imported" ]; then
+    rm -f "$CONFIG_DIR/.panel-imported"
+    echo "==> also removed $CONFIG_DIR/.panel-imported (auto-import may run again)"
+  fi
 fi
 
 # --- 3b. one-time safety backup before the very first import ------------------

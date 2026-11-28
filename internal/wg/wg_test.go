@@ -308,19 +308,24 @@ func TestParseDumpCorruptedCounters(t *testing.T) {
 }
 
 // fakeTc installs a `tc` stub that logs every invocation and (optionally)
-// answers `qdisc show` with a fixed kernel snapshot. It lets the tests
-// verify the EXACT commands the panel issues.
+// answers `qdisc show` / `class show` with fixed kernel snapshots. It lets
+// the tests verify the EXACT commands the panel issues.
 func fakeTc(t *testing.T, showOut string) (logPath string) {
         t.Helper()
         bin := t.TempDir()
         log := filepath.Join(t.TempDir(), "tc.log")
         show := filepath.Join(t.TempDir(), "show.out")
+        class := filepath.Join(t.TempDir(), "class.out")
         if err := os.WriteFile(show, []byte(showOut), 0o600); err != nil {
+                t.Fatal(err)
+        }
+        if err := os.WriteFile(class, []byte(panelClassShow), 0o600); err != nil {
                 t.Fatal(err)
         }
         script := "#!/bin/sh\n" +
                 "printf '%s\\n' \"$*\" >> \"$TC_LOG\"\n" +
                 "if [ \"$1\" = \"qdisc\" ] && [ \"$2\" = \"show\" ]; then cat \"$TC_SHOW_OUT\"; fi\n" +
+                "if [ \"$1\" = \"class\" ] && [ \"$2\" = \"show\" ]; then cat \"$TC_CLASS_OUT\"; fi\n" +
                 "exit 0\n"
         if err := os.WriteFile(filepath.Join(bin, "tc"), []byte(script), 0o755); err != nil {
                 t.Fatal(err)
@@ -328,6 +333,7 @@ func fakeTc(t *testing.T, showOut string) (logPath string) {
         t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
         t.Setenv("TC_LOG", log)
         t.Setenv("TC_SHOW_OUT", show)
+        t.Setenv("TC_CLASS_OUT", class)
         return log
 }
 
@@ -352,6 +358,117 @@ func hasCmd(lines []string, prefix string) bool {
         return false
 }
 
+// TestHtbDefaultOursRegex pins the ownership regex across iproute2 output
+// variants. Newer iproute2 prints the HTB default class with an 0x prefix
+// (print_0xhex, "%#llx" in q_htb.c) — matching only the old "default 1000"
+// spelling made the zero-limit cleanup keep the panel's own root HTB alive
+// (field bug: last removed speed limit left users limited until restart).
+func TestHtbDefaultOursRegex(t *testing.T) {
+        yes := []string{
+                "qdisc htb 1: root refcnt 2 r2q 10 default 1000 direct_packets_stat 0",
+                "qdisc htb 1: root refcnt 2 r2q 10 default 0x1000 direct_packets_stat 0 direct_qlen 1000",
+        }
+        no := []string{
+                "qdisc cake 1: root bandwidth 1Gbit",                // not htb at all
+                "qdisc htb 1: root r2q 10 default 500",              // other default class
+                "qdisc htb 1: root r2q 10 default 0x500",            // other default class, 0x form
+                "qdisc htb 1: root r2q 10 default 10000",            // different minor
+                "qdisc htb 1: root r2q 10 default 0x10000",          // different minor, 0x form
+                "qdisc htb 1: root r2q 10 default 1000x",            // not a word boundary
+        }
+        for _, s := range yes {
+                if !htbDefaultOurs.MatchString(s) {
+                        t.Fatalf("must match: %q", s)
+                }
+        }
+        for _, s := range no {
+                if htbDefaultOurs.MatchString(s) {
+                        t.Fatalf("must NOT match: %q", s)
+                }
+        }
+}
+
+// TestApplySpeedLimitsNewIproute2 is the field regression: iproute2 that
+// prints "default 0x1000" made the zero-limit cleanup believe the panel's
+// own root HTB was foreign, so removing the LAST speed limit deleted only
+// the ingress police — upload became free while the root HTB kept shaping
+// the user's download until the container was restarted.
+func TestApplySpeedLimitsNewIproute2(t *testing.T) {
+        device := "wg0"
+
+        // ownTree0x: the SAME panel tree as ownTree, but printed by new iproute2
+        ownTree0x := "qdisc noqueue 0: root refcnt 2\n" +
+                "qdisc htb 1: root refcnt 2 r2q 10 default 0x1000 direct_packets_stat 0 direct_qlen 1000\n" +
+                "qdisc fq_codel 8000: parent 1:1000 limit 10240p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 32Mb ecn\n" +
+                "qdisc fq_codel 8001: parent 1:1001 limit 10240p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 32Mb ecn\n" +
+                "qdisc ingress ffff: root refcnt 2\n"
+
+        // (a) fresh panel start + leftover tree printed as "default 0x1000" +
+        // zero limits: the tree MUST be recognized and removed.
+        log := fakeTc(t, ownTree0x)
+        r := NewRunner(t.TempDir(), false, false)
+        if res := r.ApplySpeedLimits(device, nil); !res.Clean() {
+                t.Fatalf("cleanup must be clean, got %+v", res)
+        }
+        lines := tcLogLines(t, log)
+        if !hasCmd(lines, "qdisc del dev wg0 root") || !hasCmd(lines, "qdisc del dev wg0 ingress") {
+                t.Fatalf("own tree (default 0x1000) must be removed (root+ingress), got %v", lines)
+        }
+
+        // (b) the field scenario: apply one limit, then remove it — root AND
+        // ingress must go, even when the qdisc snapshot prints "default 0x1000".
+        log = fakeTc(t, ownTree0x)
+        r2 := NewRunner(t.TempDir(), false, false)
+        if res := r2.ApplySpeedLimits(device, []TcLimit{{IPv4: "10.7.0.2", Mbps: 10, SeqNo: 1}}); !res.Clean() {
+                t.Fatalf("initial apply must be clean, got %+v", res)
+        }
+        if res := r2.ApplySpeedLimits(device, nil); !res.Clean() {
+                t.Fatalf("removing the last limit must be clean, got %+v", res)
+        }
+        lines = tcLogLines(t, log)
+        rootDels, ingressDels := 0, 0
+        for _, l := range lines {
+                if strings.HasPrefix(l, "qdisc del dev wg0 root") {
+                        rootDels++
+                }
+                if strings.HasPrefix(l, "qdisc del dev wg0 ingress") {
+                        ingressDels++
+                }
+        }
+        if rootDels != 2 || ingressDels != 2 { // one per full rebuild + one for the removal
+                t.Fatalf("removing the last limit must delete root AND ingress (got root=%d ingress=%d): %v", rootDels, ingressDels, lines)
+        }
+
+        // (c) an admin HTB that coincidentally uses default 0x1000 but shapes a
+        // DIFFERENT catch-all rate must NOT be touched (fingerprint mismatch).
+        log = fakeTc(t, "qdisc htb 1: root refcnt 2 r2q 10 default 0x1000 direct_packets_stat 0\n")
+        // point the class-show snapshot at the foreign rate
+        bin := t.TempDir()
+        class := filepath.Join(t.TempDir(), "class.out")
+        if err := os.WriteFile(class, []byte(foreignClassShow), 0o600); err != nil {
+                t.Fatal(err)
+        }
+        script := "#!/bin/sh\n" +
+                "printf '%s\\n' \"$*\" >> \"$TC_LOG\"\n" +
+                "if [ \"$1\" = \"qdisc\" ] && [ \"$2\" = \"show\" ]; then cat \"$TC_SHOW_OUT\"; fi\n" +
+                "if [ \"$1\" = \"class\" ] && [ \"$2\" = \"show\" ]; then cat \"$TC_CLASS_OUT\"; fi\n" +
+                "exit 0\n"
+        if err := os.WriteFile(filepath.Join(bin, "tc"), []byte(script), 0o755); err != nil {
+                t.Fatal(err)
+        }
+        t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+        t.Setenv("TC_CLASS_OUT", class)
+        r3 := NewRunner(t.TempDir(), false, false)
+        if res := r3.ApplySpeedLimits(device, nil); !res.Clean() {
+                t.Fatalf("zero limits must be clean, got %+v", res)
+        }
+        for _, l := range tcLogLines(t, log) {
+                if strings.HasPrefix(l, "qdisc del") {
+                        t.Fatalf("foreign HTB with default 0x1000 was deleted: %v", tcLogLines(t, log))
+                }
+        }
+}
+
 // foreignCake is an admin-owned root qdisc from a PostUp hook the panel
 // must never touch.
 const foreignCake = "qdisc cake 1: root refcnt 2 bandwidth 1Gbit diffserv3\n"
@@ -365,6 +482,15 @@ const ownTree = "qdisc noqueue 0: root refcnt 2\n" +
 
 // foreignHTB is an admin-owned HTB with a DIFFERENT default class.
 const foreignHTB = "qdisc htb 1: root refcnt 2 r2q 10 default 500 direct_packets_stat 0\n"
+
+// panelClassShow is what `tc class show dev wg0` prints for the panel's own
+// tree (catch-all 1:1000 at 10Gbit + one per-user class) — the fingerprint
+// tcRootIsOurs confirms ownership with.
+const panelClassShow = "class htb 1:1000 root prio 0 rate 10Gbit ceil 10Gbit burst 0b cburst 0b level 0\n" +
+        "class htb 1:1001 root prio 0 rate 10Mbit ceil 10Mbit burst 0b cburst 0b level 0\n"
+
+// foreignClassShow is an admin-owned HTB catch-all at a DIFFERENT rate.
+const foreignClassShow = "class htb 1:1000 root prio 0 rate 1Gbit ceil 1Gbit burst 0b cburst 0b level 0\n"
 
 // TestApplySpeedLimitsFakeTc drives the real tc path with a stub binary and
 // pins the three failure modes reported in the field:

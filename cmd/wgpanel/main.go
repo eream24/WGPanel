@@ -28,7 +28,7 @@ import (
         "wgpanel/internal/wg"
 )
 
-const version = "1.0.1"
+const version = "1.1.0"
 
 type stdLogger struct{ l *slog.Logger }
 
@@ -461,7 +461,9 @@ func cmdMockSeed(log stdLogger) {
                 Address: "10.7.0.1/24", IPv4CIDR: "10.7.0.0/24",
                 IsAWG: 1,
                 Jc:    7, Jmin: 10, Jmax: 1000, S1: 128, S2: 56,
-                H1: "769588", H2: "518495", H3: "769588", H4: "518495",
+                // H1..H4 must not overlap (same constraint the settings form
+                // enforces) — the demo data has to obey its own validation.
+                H1: "769588", H2: "518495", H3: "246813", H4: "135797",
                 Enabled: 1,
         }
         ifcID, err := st.CreateInterface(ifc)

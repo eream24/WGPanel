@@ -184,6 +184,7 @@ section.card { margin-bottom: 14px; }
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
 .flash.ok { background: var(--green-soft); border-color: transparent; color: var(--green); }
+.flash.warn { background: var(--amber-soft); border-color: transparent; color: var(--amber); }
 .flash.err { background: var(--red-soft); border-color: transparent; color: var(--red); }
 .flash.err .btn { border-color: currentColor; }
 

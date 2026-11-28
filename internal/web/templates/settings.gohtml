@@ -1,0 +1,140 @@
+{{define "content"}}
+{{if .Fresh}}
+<section class="card">
+  <div class="card-head"><h2>Welcome to WGPanel</h2></div>
+  <p>No interface is configured yet.</p>
+  <ul>
+    <li><b>Import from wg-easy</b> — run inside the container:<br>
+      <code>wgpanel import --wg-easy-db /etc/wireguard/wg-easy.db --conf /etc/wireguard/wg0.conf</code><br>
+      then restart the panel.</li>
+    <li>Or create a new interface below.</li>
+  </ul>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>General settings</h2></div>
+  <form method="post" action="/settings/general" class="grid-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid2">
+      <label>Client endpoint host (used in client configs)<input name="endpoint_host" value="{{.EndpointHost}}" class="input" placeholder="vpn.example.com"></label>
+      <label>Default client DNS<input name="default_dns" value="{{.DefDNS}}" class="input"></label>
+    </div>
+    <div class="grid2">
+      <label>Default client AllowedIPs<input name="default_allowed_ips" value="{{.DefAllowed}}" class="input"></label>
+      <label>Default client MTU<input name="default_mtu" value="{{.DefMTU}}" class="input"></label>
+    </div>
+    <div class="grid2">
+      <label>Default keepalive (s)<input name="default_keepalive" value="{{.DefKeep}}" class="input"></label>
+      <label>Online threshold (s)<input name="online_threshold" value="{{.OnlineThresh}}" class="input"></label>
+    </div>
+    <div class="grid2">
+      <label>Poll interval (s, 5–300)<input name="poll_seconds" value="{{.PollSeconds}}" class="input"></label>
+      <label>Session duration (h)<input name="session_hours" value="{{.SessionHours}}" class="input"></label>
+    </div>
+    <label>Keep daily stats (days, 0 = forever)<input name="keep_daily_days" value="{{.KeepDaily}}" class="input"></label>
+    <div class="row-end"><button class="btn primary" type="submit">Save general</button></div>
+  </form>
+</section>
+
+{{$root := .}}
+{{range .Ifaces}}
+<section class="card">
+  <div class="card-head"><h2>Interface {{.Device}}</h2>
+    <div class="actions">
+      {{if eq .Enabled 1}}<span class="badge ok">enabled</span>{{else}}<span class="badge off">disabled</span>{{end}}
+    </div>
+  </div>
+  <form method="post" action="/settings/interface/{{.ID}}" class="grid-form">
+    <input type="hidden" name="csrf" value="{{$root.CSRF}}">
+    <div class="grid2">
+      <label>Logical name<input name="name" value="{{.Name}}" class="input"></label>
+      <label>Device (kernel device, immutable)<input name="device" value="{{.Device}}" class="input" readonly></label>
+    </div>
+    <div class="grid2">
+      <label>Listen port<input name="listen_port" value="{{.ListenPort}}" class="input"></label>
+      <label>MTU<input name="mtu" value="{{.MTU}}" class="input"></label>
+    </div>
+    <div class="grid2">
+      <label>Server address (v4)<input name="address" value="{{.Address}}" class="input"></label>
+      <label>Server address (v6)<input name="address_v6" value="{{.AddressV6}}" class="input"></label>
+    </div>
+    <label>IPv4 pool CIDR (used for new user allocation)<input name="ipv4_cidr" value="{{.IPv4CIDR}}" class="input"></label>
+    <div class="grid2">
+      <label class="check"><input type="checkbox" name="enabled" {{if eq .Enabled 1}}checked{{end}}> Enabled</label>
+      <label class="check"><input type="checkbox" name="is_awg" {{if eq .IsAWG 1}}checked{{end}}> AmneziaWG (awg toolchain)</label>
+    </div>
+    <fieldset class="adv">
+      <legend>AmneziaWG parameters</legend>
+      <div class="grid4">
+        <label>Jc<input name="jc" value="{{.Jc}}" class="input"></label>
+        <label>Jmin<input name="jmin" value="{{.Jmin}}" class="input"></label>
+        <label>Jmax<input name="jmax" value="{{.Jmax}}" class="input"></label>
+        <label>S1<input name="s1" value="{{.S1}}" class="input"></label>
+        <label>S2<input name="s2" value="{{.S2}}" class="input"></label>
+        <label>S3<input name="s3" value="{{.S3}}" class="input"></label>
+        <label>S4<input name="s4" value="{{.S4}}" class="input"></label>
+        <label></label>
+        <label>H1<input name="h1" value="{{.H1}}" class="input"></label>
+        <label>H2<input name="h2" value="{{.H2}}" class="input"></label>
+        <label>H3<input name="h3" value="{{.H3}}" class="input"></label>
+        <label>H4<input name="h4" value="{{.H4}}" class="input"></label>
+        <label>I1<input name="i1" value="{{.I1}}" class="input"></label>
+        <label>I2<input name="i2" value="{{.I2}}" class="input"></label>
+        <label>I3<input name="i3" value="{{.I3}}" class="input"></label>
+        <label>I4<input name="i4" value="{{.I4}}" class="input"></label>
+        <label>I5<input name="i5" value="{{.I5}}" class="input"></label>
+      </div>
+    </fieldset>
+    <div class="grid2">
+      <label>PreUp<textarea name="pre_up" rows="2" class="input">{{.PreUp}}</textarea></label>
+      <label>PostUp<textarea name="post_up" rows="2" class="input">{{.PostUp}}</textarea></label>
+    </div>
+    <div class="grid2">
+      <label>PreDown<textarea name="pre_down" rows="2" class="input">{{.PreDown}}</textarea></label>
+      <label>PostDown<textarea name="post_down" rows="2" class="input">{{.PostDown}}</textarea></label>
+    </div>
+    <div class="row-end"><button class="btn primary" type="submit">Save interface</button></div>
+  </form>
+</section>
+{{end}}
+
+<section class="card">
+  <div class="card-head"><h2>Operations</h2></div>
+  <div class="row wrap gap">
+    <form method="post" action="/settings/apply"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/settings"><button class="btn primary">Apply config now</button></form>
+    <a class="btn" href="/settings/backup.db">Download database backup</a>
+  </div>
+  {{if .SyncErr}}<div class="flash err mono small">{{.SyncErr}}</div>{{end}}
+  <p class="muted small">“Apply” regenerates every interface config file and syncs the kernel state without restarting interfaces (connected users are not interrupted).</p>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Change password ({{.Username}})</h2></div>
+  <form method="post" action="/settings/password" class="grid-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid3">
+      <label>Current password<input type="password" name="current" required class="input"></label>
+      <label>New password<input type="password" name="new" required minlength="8" class="input"></label>
+      <label>Repeat new password<input type="password" name="new2" required minlength="8" class="input"></label>
+    </div>
+    <div class="row-end"><button class="btn primary" type="submit">Change password</button></div>
+  </form>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Add interface</h2></div>
+  <p class="muted small">Useful for a parallel test interface (e.g. <code>wg1</code>) before switching production traffic.</p>
+  <form method="post" action="/interfaces/create" class="grid-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid4">
+      <label>Logical name<input name="name" required class="input" placeholder="wg1"></label>
+      <label>Device<input name="device" required class="input" placeholder="wg1"></label>
+      <label>Listen port<input name="listen_port" required class="input" placeholder="51821"></label>
+      <label>IPv4 pool CIDR<input name="ipv4_cidr" required class="input" placeholder="10.8.2.0/24"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="is_awg"> AmneziaWG</label>
+    <div class="row-end"><button class="btn primary" type="submit">Create interface</button></div>
+  </form>
+</section>
+{{end}}

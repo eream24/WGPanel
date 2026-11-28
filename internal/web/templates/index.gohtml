@@ -1,0 +1,122 @@
+{{define "content"}}
+{{if .SyncErr}}
+<div class="flash err"><b>Config sync error:</b> {{.SyncErr}}
+  <form method="post" action="/settings/apply" class="inline">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="back" value="/">
+    <button class="btn sm">Retry apply</button>
+  </form>
+</div>
+{{end}}
+
+<section class="cards">
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Online</div><div class="stat-value"><span id="stat-online">{{.Sum.Online}}</span><span class="muted"> / {{.Sum.Total}}</span></div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>Total down</div><div class="stat-value">{{formatBytes .Sum.TxTotal}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>Total up</div><div class="stat-value">{{formatBytes .Sum.RxTotal}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>This month</div><div class="stat-value">{{formatBytes .Sum.MonthTotal}}</div></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Traffic — last 14 days</h2></div>
+  {{.Chart}}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>Users <span class="muted" id="peer-count">({{len .Peers}})</span></h2>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Filter…" class="input" autocomplete="off">
+      <details class="dropdown" id="add-peer-dd">
+        <summary class="btn primary">+ Add user</summary>
+        <div class="pop card">
+          <form method="post" action="/peers/create" class="grid-form">
+            <input type="hidden" name="csrf" value="{{.CSRF}}">
+            <input type="hidden" name="back" value="/">
+            <label>Name <input name="name" required maxlength="64" class="input"></label>
+            <label class="check psk-check"><input type="checkbox" name="psk" value="1" checked>
+              Generate preshared key (recommended) &mdash; a 256-bit PSK is generated server-side and stored with this user. The client config will include it.</label>
+            <div class="grid2">
+              <label>Monthly quota (GB, empty = unlimited) <input name="quota_gb" inputmode="decimal" class="input" placeholder="100"></label>
+              <label>Expires (empty = never) <input type="date" name="expires" class="input"></label>
+            </div>
+            <label>Speed limit (Mbit/s, empty = unlimited) <input name="speed_mbps" inputmode="numeric" class="input" placeholder="20">
+              <span class="muted small">Applies to this user only (tc shaping on the tunnel): download is shaped smoothly, upload is policed.</span></label>
+            <div class="grid2">
+              <label>DNS override <input name="dns" value="{{.DefDNS}}" class="input"></label>
+              <label>Keepalive (s) <input name="keepalive" value="{{.DefKeep}}" inputmode="numeric" class="input"></label>
+            </div>
+            <label>Notes <input name="notes" class="input"></label>
+            {{if eq .Cur.IsAWG 1}}
+            <fieldset class="adv">
+              <legend>AmneziaWG per-client overrides (optional)</legend>
+              <div class="grid3">
+                <label>Jc <input name="jc" class="input"></label>
+                <label>Jmin <input name="jmin" class="input"></label>
+                <label>Jmax <input name="jmax" class="input"></label>
+              </div>
+              <div class="grid3">
+                <label>I1 <input name="i1" class="input"></label>
+                <label>I2 <input name="i2" class="input"></label>
+                <label>I3 <input name="i3" class="input"></label>
+                <label>I4 <input name="i4" class="input"></label>
+                <label>I5 <input name="i5" class="input"></label>
+              </div>
+            </fieldset>
+            {{end}}
+            <div class="row-end"><button class="btn primary" type="submit">Create user</button></div>
+          </form>
+        </div>
+      </details>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="peers">
+      <thead><tr>
+        <th></th><th>User</th><th>Speed ↓/↑</th><th>Total ↓/↑</th><th>Month / quota</th><th>Handshake</th><th>Expires</th><th>Actions</th>
+      </tr></thead>
+      <tbody id="peer-rows">
+      {{$csrf := .CSRF}}
+      {{range .Peers}}
+      <tr class="peer {{.OnlineClass}}" data-peer="{{.ID}}">
+        <td><span class="dot {{.OnlineClass}}" data-cell="dot"></span></td>
+        <td>
+          <a href="/peers/{{.ID}}" class="peername">{{.Name}}</a>
+          {{if eq .Enabled 0}}<span class="badge off">disabled</span>{{end}}
+          {{if and (gt .QuotaBytes 0) (ge .QuotaPct 100.0)}}<span class="badge quota">quota</span>{{end}}
+          {{if gt .SpeedMbps 0}}{{if or (index $.TcErr .IPv4Address) (index $.TcErr "")}}<span class="badge tcwarn" title="Speed limit could NOT be applied by the kernel: {{if index $.TcErr .IPv4Address}}{{index $.TcErr .IPv4Address}}{{else}}{{index $.TcErr ""}}{{end}}">limit failed</span>{{else}}<span class="badge lim" title="Speed limit, both directions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V7"/><path d="M4 11l4-4 4 4"/><path d="M16 4v13"/><path d="M12 13l4 4 4-4"/></svg>{{.SpeedMbps}} Mb/s</span>{{end}}{{end}}
+          <div class="peer-ip mono">{{.IPv4Address}}</div>
+        </td>
+        <td class="num" data-cell="speed">↓ {{formatSpeed .SpeedTx}}<br>↑ {{formatSpeed .SpeedRx}}</td>
+        <td class="num" data-cell="totals">↓ {{formatBytes .TxTotal}}<br>↑ {{formatBytes .RxTotal}}</td>
+        <td class="num" data-cell="month">{{formatBytes .MonthUsed}}{{if gt .QuotaBytes 0}} <span class="muted">/ {{formatBytes .QuotaBytes}}</span>
+          <svg class="qbar{{if ge .QuotaPct 100.0}} over{{else if ge .QuotaPct 90.0}} warn{{end}}" viewBox="0 0 100 4" preserveAspectRatio="none" role="presentation"><rect x="0" y="0" width="{{printf "%.0f" .QuotaPct}}" height="4"></rect></svg>
+        {{end}}</td>
+        <td data-cell="handshake" data-ts="{{.LastHandshake}}">{{if gt .LastHandshake 0}}<span title="{{.LastHandshake}}">…</span>{{else}}never{{end}}</td>
+        <td>{{if .ExpiresDate}}{{.ExpiresDate}}{{else}}—{{end}}</td>
+        <td class="actions">
+          <a class="btn sm" href="/peers/{{.ID}}">View</a>
+          {{if eq .Enabled 1}}
+          <form method="post" action="/peers/{{.ID}}/disable" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/"><button class="btn sm warn">Disable</button></form>
+          {{else}}
+          <form method="post" action="/peers/{{.ID}}/enable" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/"><button class="btn sm ok">Enable</button></form>
+          {{end}}
+          <form method="post" action="/peers/{{.ID}}/delete" class="inline confirm"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/"><button class="btn sm danger">Delete</button></form>
+        </td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Recent events</h2></div>
+  <ul class="events">
+  {{range .Events}}
+    <li><span class="ev-ts mono">{{formatDateTime .TS}}</span><span class="ev-type">{{.Type}}</span><span>{{.Message}}</span></li>
+  {{else}}
+    <li class="muted">No events yet.</li>
+  {{end}}
+  </ul>
+</section>
+{{end}}

@@ -1,0 +1,18 @@
+{{define "content"}}
+<div class="login-wrap">
+  <form method="post" action="/login" class="card login-card">
+    <div class="login-brand">
+      <span class="logo-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5z"/></svg></span>
+      <h1>Sign in to WGPanel</h1>
+    </div>
+    {{if .Error}}<div class="flash err">{{.Error}}</div>{{end}}
+    <label>Username
+      <input name="username" autocomplete="username" required autofocus class="input">
+    </label>
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" required class="input">
+    </label>
+    <button class="btn primary block" type="submit">Sign in</button>
+  </form>
+</div>
+{{end}}

@@ -1,0 +1,347 @@
+// Package poller reads the kernel WireGuard counters periodically, converts
+// them into persistent deltas (surviving interface restarts via reset
+// detection) and enforces quota / expiry rules by *disabling* peers only.
+// It never deletes anything.
+package poller
+
+import (
+	"fmt"
+	"sync"
+	"time"
+
+	"wgpanel/internal/apply"
+	"wgpanel/internal/store"
+	"wgpanel/internal/wg"
+)
+
+// Logger is the minimal logger interface.
+type Logger interface {
+	Printf(format string, args ...any)
+}
+
+type Poller struct {
+	Store  *store.Store
+	Runner *wg.Runner
+	Apply  *apply.Applier
+	Log    Logger
+
+	mu       sync.Mutex
+	interval time.Duration
+	lastTick time.Time
+
+	stop chan struct{}
+	done chan struct{}
+	once sync.Once
+
+	run       sync.Mutex // serializes tick(): loop vs FinalPoll must never overlap
+	lastPrune string
+}
+
+// New creates a poller with the given interval.
+func New(st *store.Store, r *wg.Runner, ap *apply.Applier, interval time.Duration, log Logger) *Poller {
+	return &Poller{
+		Store:    st,
+		Runner:   r,
+		Apply:    ap,
+		Log:      log,
+		interval: interval,
+		lastTick: time.Now(),
+		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
+	}
+}
+
+// SetInterval changes the polling interval at runtime.
+func (p *Poller) SetInterval(d time.Duration) {
+	p.mu.Lock()
+	p.interval = d
+	p.mu.Unlock()
+}
+
+// Start runs the polling loop in a background goroutine.
+func (p *Poller) Start() {
+	go p.loop()
+}
+
+// FinalPoll runs one last collection (used on graceful shutdown to capture
+// the traffic of the final interval before the container stops).
+func (p *Poller) FinalPoll() {
+	p.tick(time.Now())
+}
+
+// Stop terminates the loop and waits for it.
+func (p *Poller) Stop() {
+	p.once.Do(func() { close(p.stop) })
+	<-p.done
+}
+
+func (p *Poller) loop() {
+	defer close(p.done)
+	p.tick(time.Now())
+	for {
+		p.mu.Lock()
+		iv := p.interval
+		p.mu.Unlock()
+		t := time.NewTimer(iv)
+		select {
+		case <-p.stop:
+			t.Stop()
+			return
+		case now := <-t.C:
+			p.tick(now)
+		}
+	}
+}
+
+func (p *Poller) tick(now time.Time) {
+	p.run.Lock()
+	defer p.run.Unlock()
+	defer p.maybePrune(now)
+	defer func() {
+		if r := recover(); r != nil {
+			p.Log.Printf("poller panic recovered: %v", r)
+		}
+		p.mu.Lock()
+		p.lastTick = now
+		p.mu.Unlock()
+	}()
+
+	p.mu.Lock()
+	elapsed := now.Sub(p.lastTick)
+	p.mu.Unlock()
+	if elapsed <= 0 || elapsed > 10*time.Minute {
+		elapsed = p.interval
+	}
+	secs := int64(elapsed.Seconds())
+	if secs < 1 {
+		secs = 1
+	}
+
+	ifcs, err := p.Store.ListInterfaces()
+	if err != nil {
+		p.Log.Printf("poller: list interfaces: %v", err)
+		return
+	}
+	day := now.Format("2006-01-02")
+	ym := now.Format("2006-01")
+
+	type disableReq struct {
+		peer   store.Peer
+		reason string
+	}
+	var toDisable []disableReq
+	var toEnable []store.Peer
+
+	for i := range ifcs {
+		ifc := &ifcs[i]
+		if ifc.Enabled == 0 {
+			continue
+		}
+		_, dumps, err := p.Runner.ShowDump(ifc.Device)
+		if err != nil {
+			p.Log.Printf("poller: dump %s: %v", ifc.Device, err)
+			continue
+		}
+		byPub := make(map[string]wg.PeerDump, len(dumps))
+		for _, d := range dumps {
+			byPub[d.PublicKey] = d
+		}
+
+		peers, err := p.Store.ListPeers(ifc.ID)
+		if err != nil {
+			p.Log.Printf("poller: peers %s: %v", ifc.Device, err)
+			continue
+		}
+
+		for _, peer := range peers {
+			// A peer that was disabled by the monthly quota comes back
+			// automatically when a new calendar month starts (unless it
+			// has expired meanwhile). Manually disabled peers never do.
+			if peer.Enabled == 0 && peer.QuotaBytes > 0 {
+				if mark, _ := p.Store.GetSetting(quotaMarkKey(peer.ID), ""); mark != "" && mark != ym {
+					expired := false
+					if peer.ExpiresAt != "" {
+						if t, err := parseExpiry(peer.ExpiresAt); err == nil && now.After(t) {
+							expired = true
+						}
+					}
+					if !expired {
+						toEnable = append(toEnable, peer)
+					}
+				}
+			}
+			d, present := byPub[peer.PublicKey]
+			if !present {
+				// Peer is not on the interface (disabled or kernel state changed).
+				// Invalidate the raw baseline so the next sighting baselines itself.
+				if peer.LastRxRaw != -1 || peer.LastTxRaw != -1 || peer.SpeedRx != 0 || peer.SpeedTx != 0 || peer.LiveRx != 0 || peer.LiveTx != 0 {
+					if _, err := p.Store.DB.Exec(`UPDATE peers SET last_rx_raw=-1, last_tx_raw=-1,
+                                                live_rx=0, live_tx=0, speed_rx=0, speed_tx=0 WHERE id=?`, peer.ID); err != nil {
+						p.Log.Printf("poller: invalidate baseline peer %d: %v", peer.ID, err)
+					}
+				}
+				continue
+			}
+
+			drx, nrx := wg.Accumulate(peer.LastRxRaw, d.RxBytes)
+			dtx, ntx := wg.Accumulate(peer.LastTxRaw, d.TxBytes)
+
+			speedRx := drx / secs
+			speedTx := dtx / secs
+
+			_, err := p.Store.DB.Exec(`UPDATE peers SET
+                                rx_total = rx_total + ?, tx_total = tx_total + ?,
+                                last_rx_raw = ?, last_tx_raw = ?,
+                                live_rx = ?, live_tx = ?,
+                                speed_rx = ?, speed_tx = ?,
+                                last_handshake = ?,
+                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                                WHERE id = ?`,
+				drx, dtx, nrx, ntx, d.RxBytes, d.TxBytes, speedRx, speedTx, d.LastHandshake, peer.ID)
+			if err != nil {
+				p.Log.Printf("poller: update peer %d: %v", peer.ID, err)
+				continue
+			}
+			if drx != 0 || dtx != 0 {
+				if err := p.Store.UpsertTraffic(peer.ID, day, drx, dtx); err != nil {
+					p.Log.Printf("poller: traffic upsert peer %d: %v", peer.ID, err)
+				}
+			}
+
+			if peer.Enabled == 1 {
+				if peer.QuotaBytes > 0 {
+					used, err := p.Store.MonthUsage(peer.ID, ym)
+					if err == nil && used >= peer.QuotaBytes {
+						toDisable = append(toDisable, disableReq{peer: peer, reason: "monthly quota reached"})
+						_ = p.Store.SetSetting(quotaMarkKey(peer.ID), ym)
+						continue
+					}
+				}
+				if peer.ExpiresAt != "" {
+					if t, err := parseExpiry(peer.ExpiresAt); err == nil && now.After(t) {
+						toDisable = append(toDisable, disableReq{peer: peer, reason: "expired"})
+					}
+				}
+			}
+		}
+	}
+
+	if len(toDisable) > 0 || len(toEnable) > 0 {
+		touched := map[int64]bool{}
+		for _, peer := range toEnable {
+			if err := p.Store.SetPeerEnabled(peer.ID, true); err != nil {
+				p.Log.Printf("poller: re-enable peer %d: %v", peer.ID, err)
+				continue
+			}
+			_ = p.Store.SetSetting(quotaMarkKey(peer.ID), "")
+			_, _ = p.Store.DB.Exec(`UPDATE peers SET last_rx_raw=-1, last_tx_raw=-1 WHERE id=?`, peer.ID)
+			p.Store.InsertEvent("peer.enable.auto", peer.ID, peer.Name+" — new month, quota restored")
+			p.Log.Printf("peer %s re-enabled: new month", peer.Name)
+			touched[peer.InterfaceID] = true
+		}
+		for _, req := range toDisable {
+			if err := p.Store.SetPeerEnabled(req.peer.ID, false); err != nil {
+				p.Log.Printf("poller: disable peer %d: %v", req.peer.ID, err)
+				continue
+			}
+			// remember WHY the peer is off, so a later renewal (new
+			// expiry / higher quota) can bring it back automatically
+			if req.reason == "expired" {
+				_ = p.Store.SetSetting(expiryMarkKey(req.peer.ID), "1")
+			}
+			p.Store.InsertEvent("peer.disable.auto", req.peer.ID, req.peer.Name+" — "+req.reason)
+			p.Log.Printf("peer %s auto-disabled: %s", req.peer.Name, req.reason)
+			touched[req.peer.InterfaceID] = true
+		}
+		// Re-apply affected interfaces so the kernel drops the disabled peers.
+		ifcs2, err := p.Store.ListInterfaces()
+		if err == nil {
+			anyChanged := false
+			for i := range ifcs2 {
+				ifc := &ifcs2[i]
+				if !touched[ifc.ID] {
+					continue
+				}
+				anyChanged = true
+				if err := p.Apply.ReconcileInterface(ifc); err != nil {
+					p.Log.Printf("poller: reconcile %s: %v", ifc.Device, err)
+					_ = p.Apply.RecordSyncError(map[string]error{ifc.Device: err})
+				}
+			}
+			if anyChanged {
+				_ = p.Apply.RecordSyncError(nil)
+			}
+		}
+	}
+}
+
+func parseExpiry(s string) (time.Time, error) {
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.000Z",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, l := range layouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unparseable expiry: %s", s)
+}
+
+// quotaMarkKey is the settings key that remembers in which month a peer was
+// disabled by its quota (empty = not quota-disabled).
+func quotaMarkKey(peerID int64) string { return fmt.Sprintf("quota_off:%d", peerID) }
+
+// expiryMarkKey is the settings key that remembers that a peer was disabled
+// because it expired (empty = not expiry-disabled).
+func expiryMarkKey(peerID int64) string { return fmt.Sprintf("expiry_off:%d", peerID) }
+
+// ClearQuotaMark forgets a quota-disable marker (used when an admin enables
+// or disables a peer by hand, so the monthly auto re-enable never overrides it).
+func ClearQuotaMark(st *store.Store, peerID int64) { _ = st.SetSetting(quotaMarkKey(peerID), "") }
+
+// AutoDisableState reports whether the peer is currently auto-disabled and
+// why: "quota", "expiry" or "" (not auto-disabled / manually disabled).
+func AutoDisableState(st *store.Store, peerID int64) string {
+	if m, _ := st.GetSetting(expiryMarkKey(peerID), ""); m != "" {
+		return "expiry"
+	}
+	if m, _ := st.GetSetting(quotaMarkKey(peerID), ""); m != "" {
+		return "quota"
+	}
+	return ""
+}
+
+// ClearAutoDisableMarks forgets both auto-disable markers (admin took over:
+// manual enable/disable or a renewal that re-enabled the peer).
+func ClearAutoDisableMarks(st *store.Store, peerID int64) {
+	_ = st.SetSetting(quotaMarkKey(peerID), "")
+	_ = st.SetSetting(expiryMarkKey(peerID), "")
+}
+
+// maybePrune applies the "keep daily stats (days)" setting once per day.
+// 0 (the default) keeps everything forever.
+func (p *Poller) maybePrune(now time.Time) {
+	day := now.Format("2006-01-02")
+	if p.lastPrune == day {
+		return
+	}
+	p.lastPrune = day
+	keep, _ := p.Store.GetIntSetting(store.KeyKeepDailyDays, 0)
+	if keep <= 0 {
+		return
+	}
+	cutoff := now.AddDate(0, 0, -int(keep)).Format("2006-01-02")
+	n, err := p.Store.PruneTrafficOlderThan(cutoff)
+	if err != nil {
+		p.Log.Printf("poller: prune: %v", err)
+		return
+	}
+	if n > 0 {
+		p.Store.InsertEvent("stats.prune", 0, fmt.Sprintf("removed %d daily rows older than %s", n, cutoff))
+	}
+}

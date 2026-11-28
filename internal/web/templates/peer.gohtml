@@ -1,0 +1,113 @@
+{{define "content"}}
+<div class="card peer-head">
+  <div>
+    <h2 class="peer-title">{{.Peer.Name}} <span class="dot {{.Peer.OnlineClass}}"></span>
+      {{if eq .Peer.Enabled 0}}<span class="badge off">disabled</span>{{end}}
+      {{if gt .Peer.SpeedMbps 0}}{{if or .TcErr .TcTreeErr}}<span class="badge tcwarn" title="Speed limit could NOT be applied by the kernel: {{if .TcErr}}{{.TcErr}}{{else}}{{.TcTreeErr}}{{end}}">limit failed</span>{{else}}<span class="badge lim" title="Speed limit, both directions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V7"/><path d="M4 11l4-4 4 4"/><path d="M16 4v13"/><path d="M12 13l4 4 4-4"/></svg>{{.Peer.SpeedMbps}} Mb/s</span>{{end}}{{end}}
+    </h2>
+    <div class="muted mono small">{{.Peer.IPv4Address}} · {{.Peer.PublicKey}}</div>
+  </div>
+  <div class="actions">
+    {{$csrf := .CSRF}}
+    {{$pid := .Peer.ID}}
+    {{if eq .Peer.Enabled 1}}
+    <form method="post" action="/peers/{{$pid}}/disable" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/peers/{{$pid}}"><button class="btn warn">Disable</button></form>
+    {{else}}
+    <form method="post" action="/peers/{{$pid}}/enable" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="back" value="/peers/{{$pid}}"><button class="btn ok">Enable</button></form>
+    {{end}}
+    <a class="btn" href="/">Back to dashboard</a>
+  </div>
+</div>
+
+<section class="cards">
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Status</div><div class="stat-value">{{if .Peer.Online}}online{{else}}{{if eq .Peer.Enabled 0}}disabled{{else if gt .Peer.LastHandshake 0}}offline{{else}}never connected{{end}}{{end}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>This month</div><div class="stat-value">{{formatBytes .MonthUsed}}{{if gt .Peer.QuotaBytes 0}} <span class="muted">/ {{formatBytes .Peer.QuotaBytes}}</span>{{end}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>Total down / up</div><div class="stat-value">{{formatBytes .Peer.TxTotal}} · {{formatBytes .Peer.RxTotal}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>Speed down / up</div><div class="stat-value">{{formatSpeed .Peer.SpeedTx}} · {{formatSpeed .Peer.SpeedRx}}</div></div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>Traffic — last 30 days</h2></div>
+  {{.Chart}}
+</section>
+
+<div class="two-col">
+  <section class="card">
+    <div class="card-head"><h2>Edit user</h2></div>
+    <form method="post" action="/peers/{{.Peer.ID}}/edit" class="grid-form">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="back" value="/peers/{{.Peer.ID}}">
+      <label>Name <input name="name" value="{{.Peer.Name}}" required maxlength="64" class="input"></label>
+      <div class="grid2">
+        <label>Monthly quota (GB, empty = unlimited) <input name="quota_gb" inputmode="decimal" value="{{if gt .Peer.QuotaBytes 0}}{{printf "%.0f" (divf .Peer.QuotaBytes 1073741824)}}{{end}}" class="input"></label>
+        <label>Expires (empty = never) <input type="date" name="expires" value="{{if .Peer.ExpiresDate}}{{.Peer.ExpiresDate}}{{end}}" class="input"></label>
+      </div>
+      <label>Server AllowedIPs (kernel) <input name="allowed_ips" value="{{.Peer.AllowedIPs}}" class="input"></label>
+      <label>Client AllowedIPs (routes through tunnel) <input name="client_allowed_ips" value="{{.Peer.ClientAllowedIPs}}" class="input"></label>
+      <div class="grid2">
+        <label>DNS <input name="dns" value="{{.Peer.Dns}}" class="input"></label>
+        <label>Endpoint override <input name="endpoint" value="{{.Peer.Endpoint}}" class="input"></label>
+      </div>
+      <div class="grid2">
+        <label>Keepalive (s, empty = default) <input name="keepalive" value="{{if gt .Peer.Keepalive 0}}{{.Peer.Keepalive}}{{end}}" placeholder="{{if gt .DefKeep 0}}auto ({{.DefKeep}}){{else}}auto{{end}}" class="input"></label>
+        <label>MTU (empty = default) <input name="mtu" value="{{if gt .Peer.MTU 0}}{{.Peer.MTU}}{{end}}" placeholder="{{if gt .DefMTU 0}}auto ({{.DefMTU}}){{else}}auto{{end}}" class="input"></label>
+      </div>
+      <label>Speed limit (Mbit/s, empty = unlimited)
+        <input name="speed_mbps" inputmode="numeric" value="{{if gt .Peer.SpeedMbps 0}}{{.Peer.SpeedMbps}}{{end}}" class="input" placeholder="unlimited">
+        <span class="muted small">Per-user tc shaping on the tunnel: download (server &rarr; user) is shaped smoothly, upload (user &rarr; server) is policed. Takes effect after &ldquo;Save changes&rdquo;.</span></label>
+      <label>Notes <input name="notes" value="{{.Peer.Notes}}" class="input"></label>
+      <fieldset class="adv">
+        <legend>Preshared key (PSK)</legend>
+        {{if .Peer.PresharedKey}}
+        <p class="muted small">A 256-bit pre-shared key is set for this user &mdash; it protects the handshake against brute-force attacks and is already included in the client config below.</p>
+        {{else}}
+        <p class="muted small">No pre-shared key is set. The tunnel works without one, but adding a PSK is recommended: it adds a second secret to the handshake and blocks key-compromise impersonation.</p>
+        {{end}}
+        <label>PSK action
+          <select name="psk_mode" class="input">
+            <option value="">No change</option>
+            <option value="generate">Generate {{if .Peer.PresharedKey}}new {{end}}PSK</option>
+            <option value="remove">Remove PSK</option>
+          </select>
+        </label>
+        <p class="muted small">Changing or removing the PSK takes effect after &ldquo;Save changes&rdquo;. The user must then re-import the updated config file (or re-scan the QR code) on their device.</p>
+      </fieldset>
+      {{if eq .Ifc.IsAWG 1}}
+      <fieldset class="adv">
+        <legend>AmneziaWG per-client overrides</legend>
+        <p class="muted small">Empty = inherit the interface value. S1&ndash;S4 and H1&ndash;H4 are interface-level parameters (shared by all users) &mdash; edit them under Settings &rarr; Interface.</p>
+        <div class="grid3">
+          <label>Jc <input name="jc" value="{{if gt .Peer.Jc 0}}{{.Peer.Jc}}{{end}}" placeholder="{{if gt .Ifc.Jc 0}}iface {{.Ifc.Jc}}{{else}}iface{{end}}" class="input"></label>
+          <label>Jmin <input name="jmin" value="{{if gt .Peer.Jmin 0}}{{.Peer.Jmin}}{{end}}" placeholder="{{if gt .Ifc.Jmin 0}}iface {{.Ifc.Jmin}}{{else}}iface{{end}}" class="input"></label>
+          <label>Jmax <input name="jmax" value="{{if gt .Peer.Jmax 0}}{{.Peer.Jmax}}{{end}}" placeholder="{{if gt .Ifc.Jmax 0}}iface {{.Ifc.Jmax}}{{else}}iface{{end}}" class="input"></label>
+        </div>
+        <div class="grid3">
+          <label>I1 <input name="i1" value="{{.Peer.I1}}" placeholder="iface" class="input"></label>
+          <label>I2 <input name="i2" value="{{.Peer.I2}}" placeholder="iface" class="input"></label>
+          <label>I3 <input name="i3" value="{{.Peer.I3}}" placeholder="iface" class="input"></label>
+          <label>I4 <input name="i4" value="{{.Peer.I4}}" placeholder="iface" class="input"></label>
+          <label>I5 <input name="i5" value="{{.Peer.I5}}" placeholder="iface" class="input"></label>
+        </div>
+      </fieldset>
+      {{end}}
+      <div class="row-end"><button class="btn primary" type="submit">Save changes</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Client config</h2>
+      <div class="actions">
+        <button class="btn sm" id="copy-config" type="button">Copy</button>
+        <a class="btn sm" href="/peers/{{.Peer.ID}}/config">Download</a>
+      </div>
+    </div>
+    <img class="qr" src="/peers/{{.Peer.ID}}/qr.png" alt="QR code" width="220" height="220">
+    <pre class="conf" id="conf">{{.Config}}</pre>
+    <div class="danger-zone">
+      <form method="post" action="/peers/{{.Peer.ID}}/reset-stats" class="inline confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/peers/{{.Peer.ID}}"><button class="btn sm warn">Reset traffic stats</button></form>
+      <form method="post" action="/peers/{{.Peer.ID}}/delete" class="inline confirm"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="/"><button class="btn sm danger">Delete user</button></form>
+    </div>
+  </section>
+</div>
+{{end}}

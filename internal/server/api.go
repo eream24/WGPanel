@@ -1,0 +1,90 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+// handleAPIStats returns the live counters as JSON; the dashboard JS polls
+// this endpoint and updates the table without a page reload.
+func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	ym := now.Format("2006-01")
+	threshold := s.onlineThreshold()
+
+	ifcs, err := s.Store.ListInterfaces()
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type peerJSON struct {
+		ID            int64  `json:"id"`
+		Enabled       bool   `json:"enabled"`
+		Online        bool   `json:"online"`
+		SpeedRx       int64  `json:"speed_rx"`
+		SpeedTx       int64  `json:"speed_tx"`
+		RxTotal       int64  `json:"rx_total"`
+		TxTotal       int64  `json:"tx_total"`
+		MonthUsed     int64  `json:"month_used"`
+		QuotaBytes    int64  `json:"quota_bytes"`
+		LastHandshake int64  `json:"last_handshake"`
+		ExpiresAt     string `json:"expires_at"`
+	}
+	type ifaceJSON struct {
+		ID      int64      `json:"id"`
+		Device  string     `json:"device"`
+		Online  int        `json:"online"`
+		RxTotal int64      `json:"rx_total"`
+		TxTotal int64      `json:"tx_total"`
+		Month   int64      `json:"month_total"`
+		Peers   []peerJSON `json:"peers"`
+	}
+	out := struct {
+		Now        int64       `json:"now"`
+		Interfaces []ifaceJSON `json:"interfaces"`
+	}{Now: now.Unix()}
+
+	for i := range ifcs {
+		ifc := &ifcs[i]
+		ij := ifaceJSON{ID: ifc.ID, Device: ifc.Device}
+		peers, err := s.Store.ListPeers(ifc.ID)
+		if err != nil {
+			continue
+		}
+		ij.Peers = make([]peerJSON, 0, len(peers))
+		for _, p := range peers {
+			pj := peerJSON{
+				ID:            p.ID,
+				Enabled:       p.Enabled == 1,
+				Online:        p.Enabled == 1 && p.LastHandshake > 0 && now.Unix()-p.LastHandshake < threshold,
+				SpeedRx:       p.SpeedRx,
+				SpeedTx:       p.SpeedTx,
+				RxTotal:       p.RxTotal,
+				TxTotal:       p.TxTotal,
+				QuotaBytes:    p.QuotaBytes,
+				LastHandshake: p.LastHandshake,
+				ExpiresAt:     p.ExpiresAt,
+			}
+			pj.MonthUsed, _ = s.Store.MonthUsage(p.ID, ym)
+			if pj.Online {
+				ij.Online++
+			}
+			ij.Peers = append(ij.Peers, pj)
+		}
+		ij.RxTotal, ij.TxTotal, _ = s.Store.TotalsByInterface(ifc.ID)
+		ij.Month, _ = s.Store.MonthTotalByInterface(ifc.ID, ym)
+		out.Interfaces = append(out.Interfaces, ij)
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	enc := json.NewEncoder(w)
+	_ = enc.Encode(out)
+}
+
+func jsonError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}

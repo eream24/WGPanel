@@ -1,0 +1,184 @@
+/* WGPanel — vanilla JS, no dependencies */
+(function () {
+  "use strict";
+
+  // ---- theme: applied before first paint (script is loaded from <head>) ----
+  // Instant switch: no transition animations anywhere in the stylesheet.
+  (function () {
+    var dark = null;
+    try { dark = localStorage.getItem("wgpanel-theme"); } catch (e) {}
+    if (dark === "dark") document.documentElement.classList.add("dark");
+    // default stays light ("light" or unknown values need no class)
+  })();
+
+  function init() {
+
+    // ---- theme toggle ----
+    var themeBtn = document.getElementById("theme-toggle");
+    if (themeBtn) {
+      themeBtn.addEventListener("click", function () {
+        var dark = document.documentElement.classList.toggle("dark");
+        try { localStorage.setItem("wgpanel-theme", dark ? "dark" : "light"); } catch (e) {}
+      });
+    }
+
+    // ---- formatters ----
+    function fmtBytes(n) {
+      if (n == null || n < 0) return "?";
+      if (n < 1024) return n + " B";
+      var units = ["KB", "MB", "GB", "TB", "PB"];
+      var f = n, i = -1;
+      while (f >= 1024 && i < units.length - 1) { f /= 1024; i++; }
+      return (f >= 100 ? f.toFixed(0) : f.toFixed(1)) + " " + units[i];
+    }
+    function fmtSpeed(n) { return n > 0 ? fmtBytes(n) + "/s" : "0 B/s"; }
+    function ago(ts) {
+      if (!ts) return "never";
+      var d = Math.floor(Date.now() / 1000) - ts;
+      if (d < 5) return "just now";
+      if (d < 60) return d + "s ago";
+      if (d < 3600) return Math.floor(d / 60) + "m ago";
+      if (d < 86400) return Math.floor(d / 3600) + "h ago";
+      return Math.floor(d / 86400) + "d ago";
+    }
+
+    // ---- confirm dialogs on dangerous forms ----
+    document.addEventListener("submit", function (e) {
+      var f = e.target;
+      if (f.classList && f.classList.contains("confirm")) {
+        if (!window.confirm("This action cannot be undone. Continue?")) {
+          e.preventDefault();
+        }
+      }
+    });
+
+    // ---- copy client config ----
+    var copyBtn = document.getElementById("copy-config");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", function () {
+        var pre = document.getElementById("conf");
+        if (!pre) return;
+        var text = pre.textContent;
+        function done() {
+          copyBtn.textContent = "Copied";
+          setTimeout(function () { copyBtn.textContent = "Copy"; }, 1500);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done);
+        } else {
+          var ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); } catch (err) {}
+          document.body.removeChild(ta);
+          done();
+        }
+      });
+    }
+
+    // ---- live filter ----
+    var search = document.getElementById("search");
+    if (search) {
+      search.addEventListener("input", function () {
+        var q = search.value.toLowerCase();
+        document.querySelectorAll("#peer-rows tr.peer").forEach(function (tr) {
+          tr.style.display = tr.textContent.toLowerCase().indexOf(q) >= 0 ? "" : "none";
+        });
+      });
+    }
+
+    // ---- relative handshake ages ----
+    function refreshAges() {
+      document.querySelectorAll("[data-cell='handshake'][data-ts]").forEach(function (el) {
+        var ts = parseInt(el.getAttribute("data-ts"), 10) || 0;
+        el.textContent = ts > 0 ? ago(ts) : "never";
+      });
+    }
+    refreshAges();
+
+    // ---- live stats polling (dashboard) ----
+    var rows = document.getElementById("peer-rows");
+    if (rows) {
+      var INTERVAL = 5000;
+      setInterval(function () {
+        fetch("/api/stats", { credentials: "same-origin" })
+          .then(function (r) {
+            if (r.status === 401) { window.location.href = "/login"; throw new Error("unauthorized"); }
+            return r.json();
+          })
+          .then(update)
+          .catch(function () { /* transient errors are ignored */ });
+      }, INTERVAL);
+    }
+
+    function update(data) {
+      var ifcId = currentInterfaceId();
+      var ifc = null;
+      (data.interfaces || []).forEach(function (i) { if (i.id === ifcId) ifc = i; });
+      if (!ifc) return;
+
+      // header stat
+      var statOnline = document.getElementById("stat-online");
+      if (statOnline) statOnline.textContent = ifc.online;
+
+      var byId = {};
+      ifc.peers.forEach(function (p) { byId[p.id] = p; });
+
+      document.querySelectorAll("#peer-rows tr.peer").forEach(function (tr) {
+        var id = parseInt(tr.getAttribute("data-peer"), 10);
+        var p = byId[id];
+        if (!p) return;
+
+        var dot = tr.querySelector("[data-cell='dot']");
+        var cls = p.online ? "online" : (p.enabled ? (p.last_handshake > 0 ? "idle" : "never") : "disabled");
+        if (dot) dot.className = "dot " + cls;
+
+        var sp = tr.querySelector("[data-cell='speed']");
+        if (sp) sp.innerHTML = "↓ " + fmtSpeed(p.speed_tx) + "<br>↑ " + fmtSpeed(p.speed_rx);
+
+        var tt = tr.querySelector("[data-cell='totals']");
+        if (tt) tt.innerHTML = "↓ " + fmtBytes(p.tx_total) + "<br>↑ " + fmtBytes(p.rx_total);
+
+        var mo = tr.querySelector("[data-cell='month']");
+        if (mo) {
+          var html = fmtBytes(p.month_used);
+          if (p.quota_bytes > 0) {
+            html += ' <span class="muted">/ ' + fmtBytes(p.quota_bytes) + "</span>";
+            var pct = p.month_used / p.quota_bytes * 100;
+            if (pct > 100) pct = 100;
+            var w = Math.round(pct);
+            var cls2 = w >= 100 ? " over" : (w >= 90 ? " warn" : "");
+            // SVG width attribute — CSP-safe (style attributes are blocked)
+            html += '<svg class="qbar' + cls2 + '" viewBox="0 0 100 4" preserveAspectRatio="none" role="presentation"><rect x="0" y="0" width="' + w + '" height="4"></rect></svg>';
+          }
+          mo.innerHTML = html;
+        }
+
+        var hs = tr.querySelector("[data-cell='handshake']");
+        if (hs) {
+          hs.setAttribute("data-ts", p.last_handshake);
+          hs.textContent = p.last_handshake > 0 ? ago(p.last_handshake) : "never";
+        }
+      });
+    }
+
+    function currentInterfaceId() {
+      var m = window.location.search.match(/[?&]ifc=(\d+)/);
+      if (m) return parseInt(m[1], 10);
+      var tabs = document.querySelectorAll(".tab");
+      if (tabs.length === 1) {
+        var href = tabs[0].getAttribute("href") || "";
+        var mm = href.match(/ifc=(\d+)/);
+        if (mm) return parseInt(mm[1], 10);
+      }
+      return -1;
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

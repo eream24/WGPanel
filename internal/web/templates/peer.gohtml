@@ -88,6 +88,8 @@
           <label>I4 <input name="i4" value="{{.Peer.I4}}" placeholder="iface" class="input"></label>
           <label>I5 <input name="i5" value="{{.Peer.I5}}" placeholder="iface" class="input"></label>
         </div>
+        <label>ContentPaddingAddition (AWG 3.x, per-user) <input name="cpad" value="{{.Peer.Cpad}}" placeholder="iface{{if .Ifc.Cpad}} {{.Ifc.Cpad}}{{end}}" class="input">
+          <span class="muted small">Client-side random padding range — safe to set per user even on imported interfaces. Requires an AmneziaWG 3.1+ client app; empty = inherit the interface value.</span></label>
       </fieldset>
       {{end}}
       <div class="row-end"><button class="btn primary" type="submit">Save changes</button></div>

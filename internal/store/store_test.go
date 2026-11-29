@@ -258,7 +258,7 @@ func TestMigrationCrashSafety(t *testing.T) {
 		assertMigrated(t, s)
 	})
 
-	// Case 3: fresh database — one clean pass to v2.
+	// Case 3: fresh database — one clean pass to v3.
 	t.Run("fresh", func(t *testing.T) {
 		s := openTest(t)
 		assertMigrated(t, s)
@@ -268,12 +268,19 @@ func TestMigrationCrashSafety(t *testing.T) {
 func assertMigrated(t *testing.T, s *Store) {
 	t.Helper()
 	var v int
-	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 2 {
-		t.Fatalf("user_version = %d (%v), want 2", v, err)
+	if err := s.DB.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 3 {
+		t.Fatalf("user_version = %d (%v), want 3", v, err)
 	}
 	var n int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM peers WHERE speed_mbps = 0`).Scan(&n); err != nil {
 		t.Fatalf("speed_mbps column not usable: %v", err)
+	}
+	// v3 additions must be present and usable
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM interfaces WHERE hpk = '' AND cpad = '' AND rand_trailers = 0`).Scan(&n); err != nil {
+		t.Fatalf("AWG 3 columns not usable: %v", err)
+	}
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM one_time_links`).Scan(&n); err != nil {
+		t.Fatalf("one_time_links table not usable: %v", err)
 	}
 }
 

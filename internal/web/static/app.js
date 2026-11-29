@@ -44,34 +44,34 @@
 
     // ---- AWG parameter wizard: fill the interface form with random values
     // that satisfy every documented AmneziaWG constraint. The SAME
-    // constraints are enforced again server-side on save.
-    //   Jc 4-12 (recommended range), Jmin < Jmax <= 1280,
-    //   S1..S4 15-150 with S2 != S1 + 56 (init 148+S1 and response 92+S2
-    //   must not share one total packet size), H1..H4 pairwise distinct and
-    //   inside 5..2147483647.
+    // constraints are enforced again server-side on save. Ranges follow the
+    // AmneziaWG 3.1 installer "default" preset:
+    //   Jc 3-6, Jmin 40-89, Jmax Jmin+50..250, S1/S2 15-150 (S2 != S1+56),
+    //   S3 8-55, S4 4-27 except 16, H1..H4 pairwise distinct.
+    // When the form has a HeaderProtectionKey field (AWG 3.x), the wizard
+    // also generates a 32-byte base64 key and switches H1..H4 to the 3.1
+    // profile (1..4) plus ContentPaddingAddition 32-128.
     var awgBtn = document.getElementById("awg-random");
     if (awgBtn) {
       awgBtn.addEventListener("click", function () {
-        var card = awgBtn.closest("fieldset");
+        // the button sits in the 2.0 fieldset but the AWG 3.x fields live in
+        // the neighbouring one — search the whole form
+        var card = awgBtn.closest("form");
         if (!card) return;
         function randInt(lo, hi) { return lo + Math.floor(Math.random() * (hi - lo + 1)); }
         function set(name, v) {
           var el = card.querySelector('input[name="' + name + '"]');
           if (el) el.value = String(v);
         }
-        var jc = randInt(4, 12);
-        var jmin = randInt(40, 400);
-        var jmax = Math.min(1280, jmin + randInt(200, 880));
+        var jc = randInt(3, 6);
+        var jmin = randInt(40, 89);
+        var jmax = Math.min(1280, jmin + randInt(50, 250));
         var s1 = randInt(15, 150);
         var s2 = randInt(15, 150);
-        if (s2 === s1 + 56) s2 = s2 === 150 ? 149 : s2 + 1;
-        var s3 = randInt(15, 150);
-        var s4 = randInt(15, 150);
-        var headers = [];
-        while (headers.length < 4) {
-          var h = randInt(5, 2147483647);
-          if (headers.indexOf(h) < 0) headers.push(h);
-        }
+        if (s2 === s1 + 56) s2 = (s2 % 149) + 15;
+        var s3 = randInt(12, 55);
+        var s4 = randInt(12, 27);
+        if (s4 === 16) s4 = 17;
         set("jc", jc);
         set("jmin", jmin);
         set("jmax", jmax);
@@ -79,10 +79,32 @@
         set("s2", s2);
         set("s3", s3);
         set("s4", s4);
-        set("h1", headers[0]);
-        set("h2", headers[1]);
-        set("h3", headers[2]);
-        set("h4", headers[3]);
+        // AWG 3.x extras (only exist on the interface form)
+        var hpkField = card.querySelector('input[name="hpk"]');
+        if (hpkField) {
+          var bytes = new Uint8Array(32);
+          if (window.crypto && crypto.getRandomValues) {
+            crypto.getRandomValues(bytes);
+          } else {
+            for (var i = 0; i < 32; i++) bytes[i] = Math.floor(Math.random() * 256);
+          }
+          var b64 = btoa(String.fromCharCode.apply(null, bytes));
+          hpkField.value = b64;
+          set("cpad", "32-128");
+          // with header protection the message type is hidden by the key:
+          // the 3.1 profile pins H1..H4 to 1..4
+          set("h1", 1); set("h2", 2); set("h3", 3); set("h4", 4);
+        } else {
+          var headers = [];
+          while (headers.length < 4) {
+            var h = randInt(5, 2147483647);
+            if (headers.indexOf(h) < 0) headers.push(h);
+          }
+          set("h1", headers[0]);
+          set("h2", headers[1]);
+          set("h3", headers[2]);
+          set("h4", headers[3]);
+        }
         awgBtn.textContent = "Generated — review and save";
         setTimeout(function () { awgBtn.textContent = "Generate random valid values"; }, 2500);
       });

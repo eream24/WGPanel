@@ -74,6 +74,35 @@ func (s *Server) ClientConfig(ifc *store.Interface, p *store.Peer, reqHost strin
 				b.WriteString(e.k + " = " + v + "\n")
 			}
 		}
+		// Third line (AWG 3.x). HeaderProtectionKey and RandomTrailers
+		// MUST match the server (otherwise there is no handshake at
+		// all / the lengthened packets are not recognised); they are
+		// only included when the server toolchain actually writes
+		// them. ContentPaddingAddition is client-side: the interface
+		// value applies unless the USER has an override — that is the
+		// per-user security knob for imported (older) interfaces.
+		// The five randomized timers act per side and are never
+		// carried into client profiles (same as the awg installer).
+		awg3, _ := s.Runner.AWG3Support()
+		if awg3 {
+			if ifc.Hpk != "" {
+				b.WriteString("HeaderProtectionKey = " + ifc.Hpk + "\n")
+			}
+			cpad := p.Cpad
+			if cpad == "" {
+				cpad = ifc.Cpad
+			}
+			if cpad != "" {
+				b.WriteString("ContentPaddingAddition = " + cpad + "\n")
+			}
+			if ifc.RandTrailers == 1 {
+				b.WriteString("RandomTrailers = true\n")
+			}
+		} else if p.Cpad != "" {
+			// Explicit per-user opt-in even on an older toolchain:
+			// the admin knows the user's client app is 3.1+.
+			b.WriteString("ContentPaddingAddition = " + p.Cpad + "\n")
+		}
 	}
 
 	b.WriteString("\n[Peer]\n")

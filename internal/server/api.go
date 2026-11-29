@@ -53,18 +53,23 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
+		live := s.liveDumps()[ifc.Device]
 		ij.Peers = make([]peerJSON, 0, len(peers))
 		for _, p := range peers {
+			hs := p.LastHandshake
+			if d, ok := live[p.PublicKey]; ok && d.LastHandshake > 0 {
+				hs = d.LastHandshake // kernel value — fresher than the last poll
+			}
 			pj := peerJSON{
 				ID:            p.ID,
 				Enabled:       p.Enabled == 1,
-				Online:        p.Enabled == 1 && p.LastHandshake > 0 && now.Unix()-p.LastHandshake < threshold,
+				Online:        p.Enabled == 1 && hs > 0 && now.Unix()-hs < threshold,
 				SpeedRx:       p.SpeedRx,
 				SpeedTx:       p.SpeedTx,
 				RxTotal:       p.RxTotal,
 				TxTotal:       p.TxTotal,
 				QuotaBytes:    p.QuotaBytes,
-				LastHandshake: p.LastHandshake,
+				LastHandshake: hs,
 				ExpiresAt:     p.ExpiresAt,
 			}
 			pj.MonthUsed, _ = s.Store.MonthUsage(p.ID, ym)

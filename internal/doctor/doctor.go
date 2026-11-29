@@ -172,6 +172,13 @@ func Run(opts Options) int {
 				default:
 					isAWG = detected
 				}
+				// third-line (AWG 3.x) capability of the toolchain
+				r := wg.NewRunner("", isAWG, false)
+				if ok, ver := r.AWG3Support(); ok {
+					pass(fmt.Sprintf("AWG 3 parameters supported by the toolchain (%s)", ver))
+				} else {
+					info(fmt.Sprintf("toolchain (%s) does NOT support AWG 3 parameters (HeaderProtectionKey, ContentPaddingAddition, randomized timers) — they are stored but not applied to the kernel", ver))
+				}
 			} else {
 				info("mock mode — kernel/device checks are skipped")
 			}

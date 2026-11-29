@@ -1,11 +1,11 @@
 package server
 
 import (
-        "fmt"
-        "net"
-        "strings"
+	"fmt"
+	"net"
+	"strings"
 
-        "wgpanel/internal/store"
+	"wgpanel/internal/store"
 )
 
 // ---- AllowedIPs (cryptokey routing) validation ----
@@ -21,131 +21,163 @@ import (
 
 // cidrsOf parses a comma-separated CIDR list into networks.
 func cidrsOf(s string) ([]*net.IPNet, error) {
-        var out []*net.IPNet
-        for _, part := range strings.Split(s, ",") {
-                part = strings.TrimSpace(part)
-                if part == "" {
-                        continue
-                }
-                _, ipn, err := net.ParseCIDR(part)
-                if err != nil {
-                        return nil, fmt.Errorf("%q is not a valid CIDR", part)
-                }
-                out = append(out, ipn)
-        }
-        return out, nil
+	var out []*net.IPNet
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		_, ipn, err := net.ParseCIDR(part)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a valid CIDR", part)
+		}
+		out = append(out, ipn)
+	}
+	return out, nil
 }
 
 // netsOverlap reports whether two networks share at least one address
 // (different families never overlap).
 func netsOverlap(a, b *net.IPNet) bool {
-        aLen, bLen := len(a.IP), len(b.IP)
-        if (aLen == net.IPv6len) != (bLen == net.IPv6len) {
-                return false
-        }
-        return a.Contains(b.IP) || b.Contains(a.IP)
+	aLen, bLen := len(a.IP), len(b.IP)
+	if (aLen == net.IPv6len) != (bLen == net.IPv6len) {
+		return false
+	}
+	return a.Contains(b.IP) || b.Contains(a.IP)
 }
 
 // isDefaultRoute detects 0.0.0.0/0 and ::/0 — they overlap EVERY peer, so
 // they are exempt from the conflict check and produce a warning instead.
 func isDefaultRoute(ipn *net.IPNet) bool {
-        ones, _ := ipn.Mask.Size()
-        return ones == 0
+	ones, _ := ipn.Mask.Size()
+	return ones == 0
 }
 
 // hostNet builds the /32 or /128 network of a bare address ("10.8.0.2").
 func hostNet(s string) (*net.IPNet, bool) {
-        ip := net.ParseIP(strings.TrimSpace(s))
-        if ip == nil {
-                return nil, false
-        }
-        if v4 := ip.To4(); v4 != nil {
-                return &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, true
-        }
-        return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}, true
+	ip := net.ParseIP(strings.TrimSpace(s))
+	if ip == nil {
+		return nil, false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}, true
+	}
+	return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}, true
 }
 
 // checkPeerAllowedIPs validates the server-side AllowedIPs of a peer against
 // the rest of the interface. Warnings are non-fatal (default routes).
 func checkPeerAllowedIPs(p *store.Peer, ifc *store.Interface, others []store.Peer) (warnings []string, err error) {
-        entries, err := cidrsOf(p.AllowedIPs)
-        if err != nil {
-                return nil, fmt.Errorf("AllowedIPs: %v", err)
-        }
-        if len(entries) == 0 {
-                return nil, fmt.Errorf("AllowedIPs is empty")
-        }
+	entries, err := cidrsOf(p.AllowedIPs)
+	if err != nil {
+		return nil, fmt.Errorf("AllowedIPs: %v", err)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("AllowedIPs is empty")
+	}
 
-        // 1. the user's own tunnel address must stay reachable via this peer
-        need := []string{p.IPv4Address, p.IPv6Address}
-        for _, addr := range need {
-                if addr == "" {
-                        continue
-                }
-                own, ok := hostNet(addr)
-                if !ok {
-                        return nil, fmt.Errorf("peer has an unparsable tunnel address %q", addr)
-                }
-                found := false
-                for _, e := range entries {
-                        if netsOverlap(own, e) {
-                                found = true
-                                break
-                        }
-                }
-                if !found {
-                        return nil, fmt.Errorf("AllowedIPs must contain the user's own address %s — WireGuard drops every packet of this user otherwise", addr)
-                }
-        }
+	ifaceHasV6 := ifc.AddressV6 != ""
 
-        // 2. no overlap with the interface's own address (traffic to the server
-        // itself must not be routed into a peer tunnel)
-        if own, ok := hostNet(strings.SplitN(ifc.Address, "/", 2)[0]); ok {
-                for _, e := range entries {
-                        if !isDefaultRoute(e) && netsOverlap(own, e) {
-                                return nil, fmt.Errorf("AllowedIPs %s conflicts with the interface address %s", e.String(), ifc.Address)
-                        }
-                }
-        }
+	// 1. the user's own tunnel address must stay reachable via this peer.
+	// IPv6 is only required when the interface itself HAS an IPv6 address:
+	// wg-easy always fills the ipv6_address column (even with DISABLE_IPV6),
+	// so imported users carry a stored IPv6 their interface never had —
+	// demanding it in AllowedIPs made every imported user uneditable.
+	need := []string{p.IPv4Address}
+	if ifaceHasV6 && p.IPv6Address != "" {
+		need = append(need, p.IPv6Address)
+	}
+	for _, addr := range need {
+		if addr == "" {
+			continue
+		}
+		own, ok := hostNet(addr)
+		if !ok {
+			return nil, fmt.Errorf("peer has an unparsable tunnel address %q", addr)
+		}
+		found := false
+		for _, e := range entries {
+			if netsOverlap(own, e) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("AllowedIPs must contain the user's own address %s — WireGuard drops every packet of this user otherwise", addr)
+		}
+	}
 
-        // 3. no overlap with any other peer (their AllowedIPs and their addresses)
-        for i := range others {
-                o := &others[i]
-                if o.ID == p.ID || o.InterfaceID != ifc.ID {
-                        continue
-                }
-                var oNets []*net.IPNet
-                // other peers' allowed list; unparsable legacy entries degrade to the
-                // peer's own tunnel address, which is what the kernel really routes
-                if o.AllowedIPs != "" {
-                        parsed, perr := cidrsOf(o.AllowedIPs)
-                        if perr == nil {
-                                oNets = parsed
-                        }
-                }
-                if own, ok := hostNet(o.IPv4Address); ok {
-                        oNets = append(oNets, own)
-                }
-                if own6, ok := hostNet(o.IPv6Address); ok {
-                        oNets = append(oNets, own6)
-                }
-                for _, e := range entries {
-                        if isDefaultRoute(e) {
-                                continue
-                        }
-                        for _, on := range oNets {
-                                if netsOverlap(e, on) {
-                                        return nil, fmt.Errorf("AllowedIPs %s conflicts with user %q (%s) — two peers must not claim the same address", e.String(), o.Name, o.IPv4Address)
-                                }
-                        }
-                }
-        }
+	// 2. no overlap with the interface's own address (traffic to the server
+	// itself must not be routed into a peer tunnel)
+	if own, ok := hostNet(strings.SplitN(ifc.Address, "/", 2)[0]); ok {
+		for _, e := range entries {
+			if !isDefaultRoute(e) && netsOverlap(own, e) {
+				return nil, fmt.Errorf("AllowedIPs %s conflicts with the interface address %s", e.String(), ifc.Address)
+			}
+		}
+	}
+	if ifaceHasV6 {
+		if own6, ok := hostNet(strings.SplitN(ifc.AddressV6, "/", 2)[0]); ok {
+			for _, e := range entries {
+				if !isDefaultRoute(e) && netsOverlap(own6, e) {
+					return nil, fmt.Errorf("AllowedIPs %s conflicts with the interface address %s", e.String(), ifc.AddressV6)
+				}
+			}
+		}
+	}
 
-        // 4. default routes are permitted but deserve a warning
-        for _, e := range entries {
-                if isDefaultRoute(e) {
-                        warnings = append(warnings, fmt.Sprintf("AllowedIPs %s routes ALL traffic through this user — make sure this is intended", e.String()))
-                }
-        }
-        return warnings, nil
+	// 3. no overlap with any other peer (their AllowedIPs and their addresses).
+	// Another peer's DEFAULT ROUTE is exempt from the hard check: a /0 peer
+	// already claims every address, so a hard conflict would make every
+	// future edit of every other user impossible. It stays visible as a
+	// warning (cryptokey routing gives ambiguous prefixes to the last peer).
+	for i := range others {
+		o := &others[i]
+		if o.ID == p.ID || o.InterfaceID != ifc.ID {
+			continue
+		}
+		var oNets []*net.IPNet
+		otherHasDefault := false
+		// other peers' allowed list; unparsable legacy entries degrade to the
+		// peer's own tunnel address, which is what the kernel really routes
+		if o.AllowedIPs != "" {
+			parsed, perr := cidrsOf(o.AllowedIPs)
+			if perr == nil {
+				for _, on := range parsed {
+					if isDefaultRoute(on) {
+						otherHasDefault = true
+						continue
+					}
+					oNets = append(oNets, on)
+				}
+			}
+		}
+		if own, ok := hostNet(o.IPv4Address); ok {
+			oNets = append(oNets, own)
+		}
+		if own6, ok := hostNet(o.IPv6Address); ok {
+			oNets = append(oNets, own6)
+		}
+		for _, e := range entries {
+			if isDefaultRoute(e) {
+				continue
+			}
+			for _, on := range oNets {
+				if netsOverlap(e, on) {
+					return nil, fmt.Errorf("AllowedIPs %s conflicts with user %q (%s) — two peers must not claim the same address", e.String(), o.Name, o.IPv4Address)
+				}
+			}
+		}
+		if otherHasDefault {
+			warnings = append(warnings, fmt.Sprintf("user %q currently holds a default route (0.0.0.0/0 or ::/0) — WireGuard may give ambiguous prefixes to the last peer in the list, so this user's traffic can land on %q; consider removing that default route", o.Name, o.Name))
+		}
+	}
+
+	// 4. default routes are permitted but deserve a warning
+	for _, e := range entries {
+		if isDefaultRoute(e) {
+			warnings = append(warnings, fmt.Sprintf("AllowedIPs %s routes ALL traffic through this user — make sure this is intended", e.String()))
+		}
+	}
+	return warnings, nil
 }

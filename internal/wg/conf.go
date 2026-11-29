@@ -6,12 +6,41 @@ import (
 	"strings"
 )
 
+// AWG3 holds the AmneziaWG 3.x ("third line") parameters. All values are
+// written VERBATIM into the conf file — the callers validate them first.
+// Value formats (amneziawg-go uapi.go / kernel u16_range_t):
+//
+//	Hpk              32-byte base64 key (44 chars, `awg genkey` output)
+//	Cpad, and the    bare number or "lo-hi" range (hi >= lo, u16 on kernel)
+//	five timers
+//	RandTrailers/    booleans written as "true" (strconv.ParseBool on uapi)
+//	NoCookies
+type AWG3Params struct {
+	Hpk              string
+	Cpad             string
+	RekeyAfterTime   string
+	RekeyTimeout     string
+	RejectAfterTime  string
+	KeepaliveTimeout string
+	MaxHsAttempts    string
+	RandTrailers     bool
+	NoCookies        bool
+}
+
+// HasAny reports whether any third-line parameter is set.
+func (a AWG3Params) HasAny() bool {
+	return a.Hpk != "" || a.Cpad != "" || a.RekeyAfterTime != "" || a.RekeyTimeout != "" ||
+		a.RejectAfterTime != "" || a.KeepaliveTimeout != "" || a.MaxHsAttempts != "" ||
+		a.RandTrailers || a.NoCookies
+}
+
 // AWGParams holds AmneziaWG obfuscation parameters.
 type AWGParams struct {
 	Jc, Jmin, Jmax     int
 	S1, S2, S3, S4     int
 	H1, H2, H3, H4     string
 	I1, I2, I3, I4, I5 string
+	AWG3               AWG3Params
 }
 
 // HasAny reports whether any obfuscation parameter is set.
@@ -34,10 +63,16 @@ type Interface struct {
 	MTU        int
 	IsAWG      bool
 	AWG        AWGParams
-	PreUp      string // one rule per line
-	PostUp     string
-	PreDown    string
-	PostDown   string
+	// AWG3Capable gates the third-line parameters: they are only written
+	// when the awg toolchain understands them (amneziawg-tools v3.x).
+	// Storing values on an older toolchain is allowed (they stay in the DB
+	// and in client configs where meaningful) but the SERVER conf must not
+	// contain unknown keys — awg setconf would refuse the whole file.
+	AWG3Capable bool
+	PreUp       string // one rule per line
+	PostUp      string
+	PreDown     string
+	PostDown    string
 }
 
 // PeerConf is the kernel-facing [Peer] section of a managed peer.
@@ -106,6 +141,25 @@ func interfaceLines(ifc Interface) []string {
 		}
 		for _, e := range []struct{ k, v string }{{"H1", a.H1}, {"H2", a.H2}, {"H3", a.H3}, {"H4", a.H4}, {"I1", a.I1}, {"I2", a.I2}, {"I3", a.I3}, {"I4", a.I4}, {"I5", a.I5}} {
 			add(e.k, e.v)
+		}
+		// Third line (AWG 3.x): only when the toolchain supports it —
+		// an older `awg setconf` rejects unknown keys and the whole
+		// interface would refuse to come up.
+		if ifc.AWG3Capable {
+			t := a.AWG3
+			add("HeaderProtectionKey", t.Hpk)
+			add("ContentPaddingAddition", t.Cpad)
+			add("RekeyAfterTime", t.RekeyAfterTime)
+			add("RekeyTimeout", t.RekeyTimeout)
+			add("RejectAfterTime", t.RejectAfterTime)
+			add("KeepaliveTimeout", t.KeepaliveTimeout)
+			add("MaxHandshakeAttempts", t.MaxHsAttempts)
+			if t.RandTrailers {
+				l = append(l, "RandomTrailers = true")
+			}
+			if t.NoCookies {
+				l = append(l, "DisableCookies = true")
+			}
 		}
 	}
 	for _, h := range hookLines(ifc.PreUp) {

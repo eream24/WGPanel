@@ -87,8 +87,33 @@
         <label>I5<input name="i5" value="{{.I5}}" class="input"></label>
       </div>
       <div class="row-end"><button type="button" class="btn sm" id="awg-random">Generate random valid values</button></div>
-      <p class="muted small">Saved values are validated against the AmneziaWG constraints (Jc 0–128, Jmin &lt; Jmax ≤ 1280, S 15–150 and S2 ≠ S1+56, H1–H4 must not overlap). “Generate” fills every field with fresh random values that satisfy all constraints — every user must download their config again afterwards, because client configs are rebuilt from these values on download.</p>
+      <p class="muted small">Values outside the recommended bands (Jc 3–7, S1/S2 15–150, S3 8–55, S4 4–27 except 16, S2 &ne; S1+56, S3 &ne; S2+28) SAVE with a warning — the S1–S4 and H1–H4 values MUST match on server and clients, so check the other side before changing them. H1–H4 overlaps are refused (they break the handshake). I1–I5 accept the AmneziaWG 2.0 tag syntax (&lt;b 0x4142&gt;&lt;r 16&gt;&lt;rc 8&gt;&lt;rd 4&gt;&lt;t&gt;) and the legacy hex list. “Generate” fills every field with fresh random values — every user must download their config again afterwards.</p>
     </fieldset>
+    {{if eq .IsAWG 1}}
+    <fieldset class="adv">
+      <legend>AmneziaWG 3.x parameters (third line)</legend>
+      {{if $root.AWG3Capable}}
+      <p class="muted small">Toolchain: <b>{{$root.AWG3Toolchain}}</b> — third-line parameters are applied to the kernel. <b>HeaderProtectionKey</b> and <b>RandomTrailers</b> must exist on BOTH ends: enabling them cuts off every client without 3.1 support (amneziawg-windows-client 3.1.0+, Amnezia VPN 5.0.1.5+) until their config is re-imported. The timers (RekeyAfterTime, RekeyTimeout, RejectAfterTime, KeepaliveTimeout, MaxHandshakeAttempts) and DisableCookies act on this side only. Range format: <code>lo-hi</code> or a single number.</p>
+      {{else}}
+      <p class="muted small"><b>Note:</b> the toolchain ({{$root.AWG3Toolchain}}) does not support AWG 3.x parameters. Values are stored but NOT applied to the kernel — upgrade the awg tools to 3.x first (this image ships them: check the Dockerfile).</p>
+      {{end}}
+      <div class="grid3">
+        <label>HeaderProtectionKey<input name="hpk" value="{{.Hpk}}" class="input mono" placeholder="awg genkey output"></label>
+        <label>ContentPaddingAddition<input name="cpad" value="{{.Cpad}}" class="input" placeholder="32-128"></label>
+        <label>MaxHandshakeAttempts<input name="max_hs_attempts" value="{{.MaxHsAttempts}}" class="input" placeholder="3-5"></label>
+      </div>
+      <div class="grid3">
+        <label>RekeyAfterTime (s)<input name="rekey_after_time" value="{{.RekeyAfterTime}}" class="input" placeholder="eg. 60-120"></label>
+        <label>RekeyTimeout (s)<input name="rekey_timeout" value="{{.RekeyTimeout}}" class="input" placeholder="eg. 4-6"></label>
+        <label>RejectAfterTime (s)<input name="reject_after_time" value="{{.RejectAfterTime}}" class="input" placeholder="eg. 170-180"></label>
+      </div>
+      <div class="grid3">
+        <label>KeepaliveTimeout (s)<input name="keepalive_timeout" value="{{.KeepaliveTimeout}}" class="input" placeholder="eg. 20-30"></label>
+        <label class="check"><input type="checkbox" name="rand_trailers" {{if eq .RandTrailers 1}}checked{{end}}> RandomTrailers (two-sided!)</label>
+        <label class="check"><input type="checkbox" name="no_cookies" {{if eq .NoCookies 1}}checked{{end}}> DisableCookies (server-side)</label>
+      </div>
+    </fieldset>
+    {{end}}
     <div class="grid2">
       <label>PreUp<textarea name="pre_up" rows="2" class="input">{{.PreUp}}</textarea></label>
       <label>PostUp<textarea name="post_up" rows="2" class="input">{{.PostUp}}</textarea></label>
@@ -145,6 +170,7 @@
       <label>IPv4 pool CIDR<input name="ipv4_cidr" required class="input" placeholder="10.8.2.0/24"></label>
     </div>
     <label class="check"><input type="checkbox" name="is_awg"> AmneziaWG</label>
+    <p class="muted small">New AmneziaWG interfaces start with a fresh AmneziaWG 3.1 profile (random junk/padding parameters, H1–H4 = 1–4, HeaderProtectionKey, ContentPaddingAddition 32–128). Interfaces imported from an older panel keep their existing parameters so old clients keep connecting.</p>
     <div class="row-end"><button class="btn primary" type="submit">Create interface</button></div>
   </form>
 </section>

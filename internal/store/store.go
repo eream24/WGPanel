@@ -298,4 +298,80 @@ var migrations = []migration{
 		sql:     `ALTER TABLE peers ADD COLUMN speed_mbps INTEGER NOT NULL DEFAULT 0`,
 		applied: func(tx *sql.Tx) (bool, error) { return txColumnExists(tx, "peers", "speed_mbps") },
 	},
+	{
+		// v3 = AmneziaWG 3.x ("third line") parameters + one-time links
+		// for the wg-easy compatible API.
+		version: 3,
+		sql: `
+ALTER TABLE interfaces ADD COLUMN hpk               TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN cpad              TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN rekey_after_time  TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN rekey_timeout     TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN reject_after_time TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN keepalive_timeout TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN max_hs_attempts   TEXT NOT NULL DEFAULT '';
+ALTER TABLE interfaces ADD COLUMN rand_trailers     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interfaces ADD COLUMN no_cookies        INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE peers ADD COLUMN cpad TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS one_time_links (
+        token      TEXT PRIMARY KEY,
+        peer_id    INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS one_time_links_expiry ON one_time_links(expires_at);
+`,
+		applied: func(tx *sql.Tx) (bool, error) { return txColumnExists(tx, "interfaces", "hpk") },
+	},
+}
+
+// ---- one-time links (wg-easy compatible API) ----
+
+// UpsertOneTimeLink stores a fresh one-time link token for a peer. Any
+// previous token of the same peer is removed (one active link per peer,
+// like wg-easy).
+func (s *Store) UpsertOneTimeLink(peerID int64, token string, now, expires int64) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM one_time_links WHERE peer_id = ?`, peerID); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO one_time_links (token, peer_id, created_at, expires_at) VALUES (?,?,?,?)`,
+		token, peerID, now, expires); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetOneTimeLink returns the peer id of a still-valid token ("" token or
+// expired token → 0).
+func (s *Store) GetOneTimeLink(token string, now int64) int64 {
+	var peerID int64
+	err := s.DB.QueryRow(`SELECT peer_id FROM one_time_links WHERE token = ? AND expires_at > ?`,
+		token, now).Scan(&peerID)
+	if err != nil {
+		return 0
+	}
+	return peerID
+}
+
+// GetOneTimeLinkByPeer returns the token of a peer's active one-time link.
+func (s *Store) GetOneTimeLinkByPeer(peerID int64, now int64) (string, int64) {
+	var token string
+	var exp int64
+	err := s.DB.QueryRow(`SELECT token, expires_at FROM one_time_links WHERE peer_id = ? AND expires_at > ?`,
+		peerID, now).Scan(&token, &exp)
+	if err != nil {
+		return "", 0
+	}
+	return token, exp
+}
+
+// CleanOneTimeLinks removes expired tokens.
+func (s *Store) CleanOneTimeLinks(now int64) {
+	_, _ = s.DB.Exec(`DELETE FROM one_time_links WHERE expires_at <= ?`, now)
 }

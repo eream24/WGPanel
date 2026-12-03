@@ -8,6 +8,7 @@
   </form>
 </div>
 {{end}}
+<div id="clock-warn" class="flash warn" hidden></div>
 
 <section class="cards">
   <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Online</div><div class="stat-value"><span id="stat-online">{{.Sum.Online}}</span><span class="muted"> / {{.Sum.Total}}</span></div></div>
@@ -62,6 +63,15 @@
                 <label>I5 <input name="i5" class="input"></label>
               </div>
               <label>ContentPaddingAddition (AWG 3.x, optional) <input name="cpad" class="input" placeholder="32-128"></label>
+              <div class="grid3">
+                <label>RekeyAfterTime (s) <input name="rekey_after_time" class="input" placeholder="not set"></label>
+                <label>RekeyTimeout (s) <input name="rekey_timeout" class="input" placeholder="not set"></label>
+                <label>RejectAfterTime (s) <input name="reject_after_time" class="input" placeholder="not set"></label>
+                <label>KeepaliveTimeout (s) <input name="keepalive_timeout" class="input" placeholder="not set"></label>
+                <label>MaxHandshakeAttempts <input name="max_hs_attempts" class="input" placeholder="not set"></label>
+                <label>PersistentKeepalive range <input name="keepalive_range" class="input" placeholder="not set"></label>
+              </div>
+              <p class="muted small">Client-side AWG 3.1+ options (a number or a range like 60-120); written only into this user's config. Leave empty for old clients.</p>
             </fieldset>
             {{end}}
             <div class="row-end"><button class="btn primary" type="submit">Create user</button></div>
@@ -75,7 +85,7 @@
       <thead><tr>
         <th></th><th>User</th><th>Speed ↓/↑</th><th>Total ↓/↑</th><th>Month / quota</th><th>Handshake</th><th>Expires</th><th>Actions</th>
       </tr></thead>
-      <tbody id="peer-rows">
+      <tbody id="peer-rows" data-server-now="{{.ServerNow}}">
       {{$csrf := .CSRF}}
       {{range .Peers}}
       <tr class="peer {{.OnlineClass}}" data-peer="{{.ID}}">

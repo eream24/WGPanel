@@ -162,6 +162,7 @@ func TestAWGValidation(t *testing.T) {
 		want string
 	}{
 		{"jc too big", func(i *store.Interface) { i.Jc = 200 }, "Jc"},
+		{"jmax too big", func(i *store.Interface) { i.Jmax = 70000 }, "Jmax"},
 		{"jmin >= jmax", func(i *store.Interface) { i.Jmin = 1000; i.Jmax = 1000 }, "Jmin"},
 		{"h duplicate", func(i *store.Interface) { i.H1 = "7"; i.H2 = "7" }, "overlaps"},
 		{"h range overlap", func(i *store.Interface) { i.H1 = "100-200"; i.H2 = "150" }, "overlaps"},
@@ -196,7 +197,7 @@ func TestAWGValidation(t *testing.T) {
 	}{
 		{"s1 out of band", func(i *store.Interface) { i.S1 = 300 }, "outside the recommended"},
 		{"s4 out of band", func(i *store.Interface) { i.S4 = 100 }, "outside the recommended"},
-		{"jmax out of band", func(i *store.Interface) { i.Jmax = 1400 }, ""}, // Jmax is a hard bound -> warning below re-checks
+		{"jmax out of band", func(i *store.Interface) { i.Jmax = 1400 }, "above a typical MTU"},
 		{"s2 size collision", func(i *store.Interface) { i.S1 = 40; i.S2 = 96 }, "share the same total size"},
 		{"jc off recommended", func(i *store.Interface) { i.Jc = 20 }, "recommended 3"},
 		{"s4 = 16", func(i *store.Interface) { i.S4 = 16 }, "discouraged"},
@@ -205,13 +206,6 @@ func TestAWGValidation(t *testing.T) {
 		i2 := *good
 		c.mut(&i2)
 		msgs, warns := validateAWGInterface(&i2)
-		if c.want == "" {
-			// "jmax out of band": 1400 > 1280 is hard (kernel bound)
-			if len(msgs) == 0 || !strings.Contains(msgs[0], "Jmax") {
-				t.Fatalf("%s: want hard Jmax bound, got %v / %v", c.name, msgs, warns)
-			}
-			continue
-		}
 		if len(msgs) != 0 {
 			t.Fatalf("%s: must be a WARNING not a hard error, got %v", c.name, msgs)
 		}
@@ -230,9 +224,39 @@ func TestAWGValidation(t *testing.T) {
 		"c7000000,c7000000", // legacy hex list still fine
 	}
 	for _, v := range tagOK {
-		if msg := checkAWGIVals(v); msg != "" {
-			t.Fatalf("tag-syntax value %q must validate, got %s", v, msg)
+		if hard, _ := checkAWGIVals(v); hard != "" {
+			t.Fatalf("tag-syntax value %q must validate, got %s", v, hard)
 		}
+	}
+
+	// odd-length hex in <b> is a hard error (README: 2 hex digits per byte)
+	if hard, _ := checkAWGIVals("<b 0xabc>"); hard == "" {
+		t.Fatal("odd-length hex in <b> must be refused")
+	}
+	// <r> above the u16 bound is a hard error; above a typical MTU and 0
+	// are soft warnings (README warns about fragmentation)
+	if hard, _ := checkAWGIVals("<r 99999>"); hard == "" {
+		t.Fatal("<r 99999> must be refused")
+	}
+	if _, soft := checkAWGIVals("<r 1500>"); soft == "" {
+		t.Fatal("<r 1500> must warn about fragmentation")
+	}
+	if _, soft := checkAWGIVals("<r 0>"); soft == "" {
+		t.Fatal("<r 0> must warn that it adds nothing")
+	}
+
+	// breaking-change detector used by the settings confirmation
+	base := *good
+	changed := *good
+	changed.S1++
+	oldS := [4]int{base.S1, base.S2, base.S3, base.S4}
+	oldH := [4]string{base.H1, base.H2, base.H3, base.H4}
+	if !awgChangeBreaksClients(base.IsAWG, base.Hpk, base.RandTrailers, oldS, oldH, &changed) {
+		t.Fatal("an S1 change must be detected as a client-breaking change")
+	}
+	same := *good
+	if awgChangeBreaksClients(base.IsAWG, base.Hpk, base.RandTrailers, oldS, oldH, &same) {
+		t.Fatal("identical values must not be treated as a breaking change")
 	}
 
 	// header RANGES are valid awg-tools input and must pass when disjoint
@@ -244,19 +268,19 @@ func TestAWGValidation(t *testing.T) {
 
 	// per-client override: negative values and effective-range violations
 	ifc := good
-	if msgs, _ := validateAWGClientOverride(ifc, -1, 0, 0, "", "", "", "", "", ""); len(msgs) == 0 {
+	if msgs, _ := validateAWGClientOverride(ifc, &store.Peer{Jc: -1}); len(msgs) == 0 {
 		t.Fatal("negative override must be refused")
 	}
-	if msgs, _ := validateAWGClientOverride(ifc, 0, 50, 30, "", "", "", "", "", ""); len(msgs) == 0 {
+	if msgs, _ := validateAWGClientOverride(ifc, &store.Peer{Jmin: 50, Jmax: 30}); len(msgs) == 0 {
 		t.Fatal("override that makes effective Jmin >= Jmax must be refused")
 	}
-	if msgs, _ := validateAWGClientOverride(ifc, 9, 0, 0, "", "", "", "", "", ""); len(msgs) != 0 {
+	if msgs, _ := validateAWGClientOverride(ifc, &store.Peer{Jc: 9}); len(msgs) != 0 {
 		t.Fatalf("valid override must pass, got %v", msgs)
 	}
-	if msgs, _ := validateAWGClientOverride(ifc, 0, 0, 0, "", "", "", "", "", "32-128"); len(msgs) != 0 {
+	if msgs, _ := validateAWGClientOverride(ifc, &store.Peer{Cpad: "32-128"}); len(msgs) != 0 {
 		t.Fatalf("valid cpad override must pass, got %v", msgs)
 	}
-	if msgs, _ := validateAWGClientOverride(ifc, 0, 0, 0, "", "", "", "", "", "bad range!"); len(msgs) == 0 {
+	if msgs, _ := validateAWGClientOverride(ifc, &store.Peer{Cpad: "bad range!"}); len(msgs) == 0 {
 		t.Fatal("invalid cpad override must be refused")
 	}
 

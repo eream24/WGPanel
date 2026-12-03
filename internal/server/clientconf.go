@@ -47,6 +47,7 @@ func (s *Server) ClientConfig(ifc *store.Interface, p *store.Peer, reqHost strin
 	}
 
 	// AmneziaWG obfuscation parameters: per-peer overrides take precedence.
+	keepRangeWritten := false
 	if ifc.IsAWG == 1 {
 		jc := pickInt(p.Jc, ifc.Jc)
 		jmin := pickInt(p.Jmin, ifc.Jmin)
@@ -81,8 +82,10 @@ func (s *Server) ClientConfig(ifc *store.Interface, p *store.Peer, reqHost strin
 		// them. ContentPaddingAddition is client-side: the interface
 		// value applies unless the USER has an override — that is the
 		// per-user security knob for imported (older) interfaces.
-		// The five randomized timers act per side and are never
-		// carried into client profiles (same as the awg installer).
+		// The interface-level timers act on the server side only and
+		// are never carried into client profiles. Per-USER client-side
+		// options (below) are the opt-in exception: the admin sets them
+		// for one user whose app is known to support AWG 3.1+.
 		awg3, _ := s.Runner.AWG3Support()
 		if awg3 {
 			if ifc.Hpk != "" {
@@ -102,6 +105,32 @@ func (s *Server) ClientConfig(ifc *store.Interface, p *store.Peer, reqHost strin
 			// Explicit per-user opt-in even on an older toolchain:
 			// the admin knows the user's client app is 3.1+.
 			b.WriteString("ContentPaddingAddition = " + p.Cpad + "\n")
+		}
+		// Per-user AWG 3.x CLIENT-side options (opt-in). They are
+		// written whenever the admin set them, regardless of the server
+		// toolchain: they only affect this user's config and never need
+		// to match the server. Old client apps reject unknown keys,
+		// hence a per-user field instead of an interface-wide default.
+		if p.RekeyAfterTime != "" {
+			b.WriteString("RekeyAfterTime = " + p.RekeyAfterTime + "\n")
+		}
+		if p.RekeyTimeout != "" {
+			b.WriteString("RekeyTimeout = " + p.RekeyTimeout + "\n")
+		}
+		if p.RejectAfterTime != "" {
+			b.WriteString("RejectAfterTime = " + p.RejectAfterTime + "\n")
+		}
+		if p.KeepaliveTimeout != "" {
+			b.WriteString("KeepaliveTimeout = " + p.KeepaliveTimeout + "\n")
+		}
+		if p.MaxHsAttempts != "" {
+			b.WriteString("MaxHandshakeAttempts = " + p.MaxHsAttempts + "\n")
+		}
+		if p.KeepaliveRange != "" {
+			// AWG 3.1+ accepts a range; a standard WireGuard client
+			// would reject it, which is why this is a per-user field.
+			b.WriteString("PersistentKeepalive = " + p.KeepaliveRange + "\n")
+			keepRangeWritten = true
 		}
 	}
 
@@ -132,7 +161,7 @@ func (s *Server) ClientConfig(ifc *store.Interface, p *store.Peer, reqHost strin
 		keep64, _ := s.Store.GetIntSetting(store.KeyClientKeepalive, 0)
 		keep = int(keep64)
 	}
-	if keep > 0 {
+	if keep > 0 && !keepRangeWritten {
 		b.WriteString(fmt.Sprintf("PersistentKeepalive = %d\n", keep))
 	}
 	return b.String()

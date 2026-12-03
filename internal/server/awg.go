@@ -43,7 +43,8 @@ import (
 
 const (
 	awgJcMax          = 128
-	awgJunkSizeMax    = 1280
+	awgJunkSizeMax    = 65535 // u16 bound of the kernel's junk-size type
+	awgJunkWarnMax    = 1280  // typical MTU: a larger junk packet can fragment
 	awgSMin           = 15
 	awgSMax           = 150
 	awgHeaderMax      = 4294967295 // u32 bound accepted by awg-tools
@@ -104,10 +105,14 @@ func checkAWGJunk(jc, jmin, jmax int) (hard, soft string) {
 	if jc > 0 && jmin >= jmax {
 		return fmt.Sprintf("with junk enabled, Jmin (%d) must be less than Jmax (%d)", jmin, jmax), ""
 	}
+	var softs []string
 	if jc > 0 && (jc < 3 || jc > 7) {
-		soft = "Jc outside the recommended 3–7 — larger values slow down the handshake noticeably on mobile networks"
+		softs = append(softs, "Jc outside the recommended 3–7 — larger values slow down the handshake noticeably on mobile networks")
 	}
-	return "", soft
+	if jmax > awgJunkWarnMax {
+		softs = append(softs, fmt.Sprintf("Jmax (%d) is above a typical MTU (%d) — the junk packet can be fragmented, which looks suspicious to DPI; check the system MTU", jmax, awgJunkWarnMax))
+	}
+	return "", strings.Join(softs, "; ")
 }
 
 // checkAWGHeaders validates H1..H4: format, bounds and pairwise non-overlap.
@@ -142,24 +147,25 @@ func checkAWGHeaders(h [4]string) string {
 var awgTagRe = regexp.MustCompile(`<[^<>]*>`)
 
 // checkAWGIVals validates I1..I5. Both documented forms are accepted:
-//   - AWG 2.0 tag syntax: "<b 0xc7000000><r 16><rc 8><rd 4><t>" (and the
-//     kernel-only <c>, go-only d/ds/dz — accepted, the toolchain on the
-//     other side decides)
+//   - AWG 2.0 tag syntax: "<b 0xc7000000><r 16><rc 8><rd 4><t>" (plus the
+//     legacy/undocumented <c> and the kernel-only d/s/z/ds/dz tags)
 //   - the legacy hex-list form of AWG 1.5: "c7000000,c7000000:;..-"
 //
-// Rejected: anything that could break the conf file (quotes, backslash,
-// "#" comment injection, newlines — those are also caught by noLineBreaks),
-// unbalanced or empty tags, malformed tags, overlong values.
-func checkAWGIVals(vals ...string) string {
+// HARD errors are values the toolchain cannot parse (odd hex length,
+// malformed tags, sizes outside the u16 bound); SOFT warnings are values
+// that parse but are discouraged (random junk above a typical MTU fragments
+// the packet, size 0 adds nothing).
+func checkAWGIVals(vals ...string) (hard, soft string) {
+	var softs []string
 	for _, v := range vals {
 		if v == "" {
 			continue
 		}
 		if len(v) > awgIValsMaxLength {
-			return fmt.Sprintf("I-values must be at most %d characters (got %d)", awgIValsMaxLength, len(v))
+			return fmt.Sprintf("I-values must be at most %d characters (got %d)", awgIValsMaxLength, len(v)), ""
 		}
 		if strings.Count(v, "<") != strings.Count(v, ">") {
-			return fmt.Sprintf("I-value %q has unbalanced < > tag brackets", v)
+			return fmt.Sprintf("I-value %q has unbalanced < > tag brackets", v), ""
 		}
 		if strings.Count(v, "<") == 0 {
 			// legacy form: hex digits and separators only
@@ -167,7 +173,7 @@ func checkAWGIVals(vals ...string) string {
 				ok := r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' ||
 					r == ',' || r == ';' || r == ':' || r == '.' || r == '-'
 				if !ok {
-					return fmt.Sprintf("I-values accept hex digits and , ; : . - only, or the AWG 2.0 tag syntax like <b 0x4142><r 16> (got %q)", v)
+					return fmt.Sprintf("I-values accept hex digits and , ; : . - only, or the AWG 2.0 tag syntax like <b 0x4142><r 16> (got %q)", v), ""
 				}
 			}
 			continue
@@ -181,10 +187,14 @@ func checkAWGIVals(vals ...string) string {
 			last = m[1]
 			inner := strings.TrimSpace(v[m[0]+1 : m[1]-1])
 			if inner == "" {
-				return fmt.Sprintf("I-value %q contains an empty <> tag", v)
+				return fmt.Sprintf("I-value %q contains an empty <> tag", v), ""
 			}
-			if !awgTagOK(inner) {
-				return fmt.Sprintf("I-value %q contains a malformed tag <%s> — expected forms like <b 0x4142>, <r 16>, <rc 8>, <rd 4> or <t>", v, inner)
+			ok, why, warn := awgTagCheck(inner)
+			if !ok {
+				return fmt.Sprintf("I-value %q contains a malformed tag <%s> — %s; expected forms like <b 0x4142>, <r 16>, <rc 8>, <rd 4> or <t>", v, inner, why), ""
+			}
+			if warn != "" {
+				softs = append(softs, warn)
 			}
 		}
 		outside.WriteString(v[last:])
@@ -192,42 +202,85 @@ func checkAWGIVals(vals ...string) string {
 			ok := r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' ||
 				r == ',' || r == ';' || r == ':' || r == '.' || r == '-'
 			if !ok {
-				return fmt.Sprintf("I-value %q has unexpected text %q outside of <...> tags", v, outside.String())
+				return fmt.Sprintf("I-value %q has unexpected text %q outside of <...> tags", v, outside.String()), ""
 			}
 		}
 	}
-	return ""
+	return "", strings.Join(softs, "; ")
 }
 
-// awgTagOK validates the inside of one <...> tag: an optional command letter
-// pair (b, r, c, t, d, s, z, rc, rd, ds, dz) plus an argument (hex number
-// with optional 0x prefix, decimal, or a bare letter-only command).
-func awgTagOK(inner string) bool {
+// awgTagCheck validates the inside of one <...> tag. ok=false means the
+// toolchain cannot parse it (hard error); warn is a non-fatal recommendation.
+func awgTagCheck(inner string) (ok bool, why, warn string) {
 	fields := strings.Fields(inner)
 	if len(fields) == 0 || len(fields) > 2 {
-		return false
+		return false, "empty or malformed tag", ""
 	}
 	cmd := fields[0]
 	switch cmd {
 	case "b", "r", "c", "t", "d", "s", "z", "rc", "rd", "ds", "dz":
 	default:
-		// <b 0xc7000000> has the value as a separate field; <t> stands alone.
-		// A command like "0xc7000000" (value without letter) is not documented.
-		return false
+		return false, "unknown tag command", ""
 	}
+	arg := ""
 	if len(fields) == 2 {
-		arg := fields[1]
-		arg = strings.TrimPrefix(strings.TrimPrefix(arg, "0x"), "0X")
-		if arg == "" {
-			return false
-		}
-		for _, r := range arg {
+		arg = fields[1]
+	}
+	hexArg := strings.TrimPrefix(strings.TrimPrefix(arg, "0x"), "0X")
+	isHex := hexArg != ""
+	if isHex {
+		for _, r := range hexArg {
 			if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
-				return false
+				isHex = false
+				break
 			}
 		}
 	}
-	return true
+	switch cmd {
+	case "b":
+		// README: "[seq] is hex-encoded ... and is always even-sized".
+		if !isHex {
+			return false, "expected an even-sized hex byte sequence like <b 0x4142>", ""
+		}
+		if len(hexArg)%2 != 0 {
+			return false, "the hex sequence must have an even number of digits (2 per byte)", ""
+		}
+	case "r", "rd", "rc":
+		// README: random bytes/digits/chars of [size]; a size above the
+		// system MTU fragments the packet (suspicious to DPI).
+		if arg == "" {
+			return false, "expected a size like <r 16>", ""
+		}
+		n, err := strconv.Atoi(arg)
+		if err != nil {
+			return false, "size must be a decimal number", ""
+		}
+		if n < 0 || n > awgRangeMax {
+			return false, fmt.Sprintf("size must be 0–%d", awgRangeMax), ""
+		}
+		if n == 0 {
+			warn = "random junk size 0 adds nothing"
+		} else if n > awgJunkWarnMax {
+			warn = fmt.Sprintf("random junk size %d is above a typical MTU (%d) and can fragment the handshake packet", n, awgJunkWarnMax)
+		}
+	case "t":
+		if arg != "" {
+			return false, "this tag takes no argument", ""
+		}
+	case "c":
+		if arg != "" {
+			return false, "this tag takes no argument", ""
+		}
+		// <c> appears in real wg-easy/AWG 2.0 configs but is absent from the
+		// official 3.1 README — keep accepting it, just tell the admin.
+		warn = "the <c> tag is not documented in the official AmneziaWG 3.1 README (accepted for compatibility — verify the client toolchain)"
+	default:
+		// d/s/z/ds/dz: optional numeric argument (kernel-only forms).
+		if arg != "" && !isHex {
+			return false, "invalid numeric argument", ""
+		}
+	}
+	return true, "", warn
 }
 
 // checkAWGSizes validates the interface-level S1..S4 paddings. Hard = kernel
@@ -354,8 +407,10 @@ func validateAWGInterface(ifc *store.Interface) (errs []string, warns []string) 
 	if msg := checkAWGHeaders([4]string{ifc.H1, ifc.H2, ifc.H3, ifc.H4}); msg != "" {
 		errs = append(errs, msg)
 	}
-	if msg := checkAWGIVals(ifc.I1, ifc.I2, ifc.I3, ifc.I4, ifc.I5); msg != "" {
-		errs = append(errs, msg)
+	if hard, soft := checkAWGIVals(ifc.I1, ifc.I2, ifc.I3, ifc.I4, ifc.I5); hard != "" {
+		errs = append(errs, hard)
+	} else if soft != "" {
+		warns = append(warns, soft)
 	}
 	if msg := checkAWG3(ifc.Hpk, ifc.Cpad, ifc.RekeyAfterTime, ifc.RekeyTimeout,
 		ifc.RejectAfterTime, ifc.KeepaliveTimeout, ifc.MaxHsAttempts, ifc.S1, ifc.S2, ifc.S3, ifc.S4); msg != "" {
@@ -364,37 +419,92 @@ func validateAWGInterface(ifc *store.Interface) (errs []string, warns []string) 
 	return errs, warns
 }
 
-// validateAWGClientOverride checks a per-client Jc/Jmin/Jmax/I/Cpad override
-// against its own bounds AND against the effective values (override or
-// interface default) the client config will actually contain.
-func validateAWGClientOverride(ifc *store.Interface, jc, jmin, jmax int, i1, i2, i3, i4, i5, cpad string) (errs []string, warns []string) {
+// awgChangeBreaksClients reports whether an interface edit changes a
+// parameter that must be identical on the server and on every client
+// (S1-S4, H1-H4, HeaderProtectionKey, RandomTrailers) or switches the
+// interface between WireGuard and AmneziaWG. Such a change disconnects every
+// existing user until they re-import their config, so the settings form must
+// carry an explicit confirmation.
+func awgChangeBreaksClients(oldIsAWG int, oldHpk string, oldRT int, oldS [4]int, oldH [4]string, ifc *store.Interface) bool {
+	if oldIsAWG != ifc.IsAWG {
+		return true
+	}
+	if ifc.IsAWG != 1 {
+		return false
+	}
+	newS := [4]int{ifc.S1, ifc.S2, ifc.S3, ifc.S4}
+	newH := [4]string{ifc.H1, ifc.H2, ifc.H3, ifc.H4}
+	return oldHpk != ifc.Hpk || oldRT != ifc.RandTrailers || oldS != newS || oldH != newH
+}
+
+// validateAWGClientOverride checks a per-client override against its own
+// bounds AND against the effective values (override or interface default)
+// the client config will actually contain. Besides Jc/Jmin/Jmax/I-values it
+// validates the per-user AmneziaWG 3.x CLIENT-side options (the five timers,
+// ContentPaddingAddition and a PersistentKeepalive range).
+func validateAWGClientOverride(ifc *store.Interface, p *store.Peer) (errs []string, warns []string) {
 	if ifc.IsAWG != 1 {
 		return nil, nil
 	}
 	for _, e := range []struct {
 		name string
 		v    int
-	}{{"Jc", jc}, {"Jmin", jmin}, {"Jmax", jmax}} {
+	}{{"Jc", p.Jc}, {"Jmin", p.Jmin}, {"Jmax", p.Jmax}} {
 		if e.v < 0 {
 			errs = append(errs, awgJunkErr("override", e.name, e.v, 0, awgJunkSizeMax))
 		}
 	}
 	if len(errs) == 0 {
-		if hard, soft := checkAWGJunk(pickInt(jc, ifc.Jc), pickInt(jmin, ifc.Jmin), pickInt(jmax, ifc.Jmax)); hard != "" {
+		if hard, soft := checkAWGJunk(pickInt(p.Jc, ifc.Jc), pickInt(p.Jmin, ifc.Jmin), pickInt(p.Jmax, ifc.Jmax)); hard != "" {
 			errs = append(errs, "effective "+hard)
 		} else if soft != "" {
 			warns = append(warns, "effective "+soft)
 		}
 	}
-	if msg := checkAWGIVals(i1, i2, i3, i4, i5); msg != "" {
-		errs = append(errs, msg)
+	if hard, soft := checkAWGIVals(p.I1, p.I2, p.I3, p.I4, p.I5); hard != "" {
+		errs = append(errs, hard)
+	} else if soft != "" {
+		warns = append(warns, soft)
 	}
-	if cpad != "" {
-		if msg := awgRangeValue("ContentPaddingAddition override", cpad); msg != "" {
+	if p.Cpad != "" {
+		if msg := awgRangeValue("ContentPaddingAddition override", p.Cpad); msg != "" {
 			errs = append(errs, msg)
 		}
 	}
+	for _, e := range []struct{ name, v string }{
+		{"RekeyAfterTime", p.RekeyAfterTime},
+		{"RekeyTimeout", p.RekeyTimeout},
+		{"RejectAfterTime", p.RejectAfterTime},
+		{"KeepaliveTimeout", p.KeepaliveTimeout},
+		{"MaxHandshakeAttempts", p.MaxHsAttempts},
+	} {
+		if msg := awgRangeValue(e.name, e.v); msg != "" {
+			errs = append(errs, msg)
+		}
+	}
+	if msg := awgKeepaliveRange(p.KeepaliveRange); msg != "" {
+		errs = append(errs, msg)
+	}
 	return errs, warns
+}
+
+// awgKeepaliveRange validates a per-user AWG 3.x PersistentKeepalive range.
+// Unlike the other timers a keepalive of 0 means "off", so a range that
+// starts at 0 is almost certainly a typo — the field should be left empty.
+func awgKeepaliveRange(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if msg := awgRangeValue("PersistentKeepalive range", s); msg != "" {
+		return msg
+	}
+	loStr, _, _ := strings.Cut(s, "-")
+	lo, err := strconv.ParseInt(strings.TrimSpace(loStr), 10, 64)
+	if err != nil || lo < 1 {
+		return "PersistentKeepalive range must start at 1 or higher (0 disables keepalive — leave the field empty instead)"
+	}
+	return ""
 }
 
 // awgErrorsToFlash joins hard validation problems for the error flash.

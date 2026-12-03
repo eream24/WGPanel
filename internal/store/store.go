@@ -323,6 +323,22 @@ CREATE INDEX IF NOT EXISTS one_time_links_expiry ON one_time_links(expires_at);
 `,
 		applied: func(tx *sql.Tx) (bool, error) { return txColumnExists(tx, "interfaces", "hpk") },
 	},
+	{
+		// v4 = per-user AmneziaWG 3.x CLIENT-side options: the five
+		// randomized timers and a PersistentKeepalive range. They are
+		// written only into that user's config (opt-in, old clients reject
+		// unknown keys), never into the server conf.
+		version: 4,
+		sql: `
+ALTER TABLE peers ADD COLUMN rekey_after_time   TEXT NOT NULL DEFAULT '';
+ALTER TABLE peers ADD COLUMN rekey_timeout      TEXT NOT NULL DEFAULT '';
+ALTER TABLE peers ADD COLUMN reject_after_time  TEXT NOT NULL DEFAULT '';
+ALTER TABLE peers ADD COLUMN keepalive_timeout  TEXT NOT NULL DEFAULT '';
+ALTER TABLE peers ADD COLUMN max_hs_attempts    TEXT NOT NULL DEFAULT '';
+ALTER TABLE peers ADD COLUMN keepalive_range    TEXT NOT NULL DEFAULT '';
+`,
+		applied: func(tx *sql.Tx) (bool, error) { return txColumnExists(tx, "peers", "rekey_after_time") },
+	},
 }
 
 // ---- one-time links (wg-easy compatible API) ----
@@ -355,6 +371,29 @@ func (s *Store) GetOneTimeLink(token string, now int64) int64 {
 		token, now).Scan(&peerID)
 	if err != nil {
 		return 0
+	}
+	return peerID
+}
+
+// ConsumeOneTimeLink atomically invalidates a token and returns its peer id.
+// It is the single-use guard of /cnf/{token}: the first successful download
+// deletes the row, every later request (and a concurrent one) gets 0. The
+// DELETE's affected-row count is the arbiter, so two simultaneous requests
+// cannot both win the SELECT.
+func (s *Store) ConsumeOneTimeLink(token string, now int64) int64 {
+	var peerID int64
+	err := s.DB.QueryRow(`SELECT peer_id FROM one_time_links WHERE token = ? AND expires_at > ?`,
+		token, now).Scan(&peerID)
+	if err != nil {
+		return 0
+	}
+	res, err := s.DB.Exec(`DELETE FROM one_time_links WHERE token = ?`, token)
+	if err != nil {
+		return 0
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return 0 // consumed by a concurrent request
 	}
 	return peerID
 }

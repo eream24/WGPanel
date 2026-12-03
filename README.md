@@ -75,7 +75,21 @@ sighting sets the baseline and does not count pre-existing traffic.
   are left alone
 - Multi-interface support (e.g. run a parallel `wg1` for testing before switching production)
 - AmneziaWG: interface-level obfuscation params + per-client overrides (Jc/Jmin/Jmax/I1..I5),
-  client configs include the params for the AmneziaWG app
+  client configs include the params for the AmneziaWG app. AmneziaWG 3.x is supported:
+  HeaderProtectionKey, ContentPaddingAddition, the five randomized timers, RandomTrailers and
+  DisableCookies on the interface, plus **per-user client-side** ContentPaddingAddition,
+  RekeyAfterTime/RekeyTimeout, RejectAfterTime, KeepaliveTimeout, MaxHandshakeAttempts and a
+  PersistentKeepalive range (`22-30`) written only into that user's config. Changing a
+  must-match parameter (S1–S4, H1–H4, HeaderProtectionKey, RandomTrailers) on an interface
+  that has users requires an explicit confirmation checkbox. I-values accept the AWG 2.0 tag
+  syntax; odd-length hex and sizes above the u16 bound are refused, sizes above a typical MTU
+  warn about fragmentation.
+- wg-easy compatible REST API: `GET/POST/DELETE /api/session`, `GET /api/information`,
+  `GET/POST /api/client`, `GET/POST/DELETE /api/client/{id}`, enable/disable,
+  `generateOneTimeLink` (single-use `GET /cnf/{token}`), configuration download and
+  `qrcode.svg`. Authentication: HTTP Basic or the panel session cookie. Cookie-authenticated
+  state-changing requests require a matching `Origin` or the `X-WGPanel-CSRF` header (a
+  cross-site page cannot set either); HTTP Basic is exempt. JSON bodies are size-limited.
 - Hooks: PreUp/PostUp/PreDown/PostDown preserved and executed by awg-quick (your `postup.sh`
   keeps working — mount it and reference it in the PostUp hook as before)
 - Import from wg-easy v15 (exact schema: `clients_table`, `interfaces_table`, `hooks_table`,
@@ -90,8 +104,9 @@ sighting sets the baseline and does not count pre-existing traffic.
   container timezone (`TZ`, e.g. `Asia/Tehran` — see run.sh); set `-e TZ=...` in your docker args
 - Database backup download (`VACUUM INTO` — consistent snapshot), daily-rollup pruning
   (default: keep 400 days; configurable, admin-only action)
-- Versioned schema migrations (`PRAGMA user_version`, v1 = baseline, v2 = speed limits) —
-  old databases migrate automatically on startup
+- Versioned schema migrations (`PRAGMA user_version`, v1 = baseline, v2 = speed limits,
+  v3 = AWG 3.x + one-time links, v4 = per-user AWG 3 client options) — old databases migrate
+  automatically on startup
 
 ## Build
 

@@ -33,6 +33,7 @@ func (s *Server) liveDumps() map[string]map[string]wg.PeerDump {
 	if s.live != nil && time.Since(s.live.ts) < liveTTL {
 		return s.live.data
 	}
+	prev := s.live
 	out := map[string]map[string]wg.PeerDump{}
 	if ifcs, err := s.Store.ListInterfaces(); err == nil {
 		for i := range ifcs {
@@ -42,6 +43,14 @@ func (s *Server) liveDumps() map[string]map[string]wg.PeerDump {
 			}
 			_, dumps, err := s.Runner.ShowDump(ifc.Device)
 			if err != nil {
+				// Keep the previous snapshot of THIS device instead of
+				// dropping it: slightly old data is better than a blank
+				// table, and the next TTL expiry retries the dump.
+				if prev != nil {
+					if old, ok := prev.data[ifc.Device]; ok {
+						out[ifc.Device] = old
+					}
+				}
 				continue
 			}
 			m := make(map[string]wg.PeerDump, len(dumps))

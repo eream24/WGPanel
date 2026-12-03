@@ -90,6 +90,15 @@
         </div>
         <label>ContentPaddingAddition (AWG 3.x, per-user) <input name="cpad" value="{{.Peer.Cpad}}" placeholder="iface{{if .Ifc.Cpad}} {{.Ifc.Cpad}}{{end}}" class="input">
           <span class="muted small">Client-side random padding range — safe to set per user even on imported interfaces. Requires an AmneziaWG 3.1+ client app; empty = inherit the interface value.</span></label>
+        <div class="grid3">
+          <label>RekeyAfterTime (s) <input name="rekey_after_time" value="{{.Peer.RekeyAfterTime}}" placeholder="not set" class="input"></label>
+          <label>RekeyTimeout (s) <input name="rekey_timeout" value="{{.Peer.RekeyTimeout}}" placeholder="not set" class="input"></label>
+          <label>RejectAfterTime (s) <input name="reject_after_time" value="{{.Peer.RejectAfterTime}}" placeholder="not set" class="input"></label>
+          <label>KeepaliveTimeout (s) <input name="keepalive_timeout" value="{{.Peer.KeepaliveTimeout}}" placeholder="not set" class="input"></label>
+          <label>MaxHandshakeAttempts <input name="max_hs_attempts" value="{{.Peer.MaxHsAttempts}}" placeholder="not set" class="input"></label>
+          <label>PersistentKeepalive range <input name="keepalive_range" value="{{.Peer.KeepaliveRange}}" placeholder="not set" class="input"></label>
+        </div>
+        <p class="muted small">Client-side AmneziaWG 3.1+ options: a single number or a range like <code>60-120</code>. They are written ONLY into this user's config and never need to match the server. Leave them empty for old clients — standard WireGuard apps reject unknown keys.</p>
       </fieldset>
       {{end}}
       <div class="row-end"><button class="btn primary" type="submit">Save changes</button></div>

@@ -87,8 +87,10 @@
         <label>I5<input name="i5" value="{{.I5}}" class="input"></label>
       </div>
       <div class="row-end"><button type="button" class="btn sm" id="awg-random">Generate random valid values</button></div>
-      <p class="muted small">Values outside the recommended bands (Jc 3–7, S1/S2 15–150, S3 8–55, S4 4–27 except 16, S2 &ne; S1+56, S3 &ne; S2+28) SAVE with a warning — the S1–S4 and H1–H4 values MUST match on server and clients, so check the other side before changing them. H1–H4 overlaps are refused (they break the handshake). I1–I5 accept the AmneziaWG 2.0 tag syntax (&lt;b 0x4142&gt;&lt;r 16&gt;&lt;rc 8&gt;&lt;rd 4&gt;&lt;t&gt;) and the legacy hex list. “Generate” fills every field with fresh random values — every user must download their config again afterwards.</p>
+      <p class="muted small">Values outside the recommended bands (Jc 3–7, S1/S2 15–150, S3 8–55, S4 4–27 except 16, S2 &ne; S1+56, S3 &ne; S2+28) SAVE with a warning — the S1–S4 and H1–H4 values MUST match on server and clients, so check the other side before changing them. Jmax above 1280 also warns (a junk packet larger than the system MTU can fragment). H1–H4 overlaps are refused (they break the handshake). I1–I5 accept the AmneziaWG 2.0 tag syntax (&lt;b 0x4142&gt;&lt;r 16&gt;&lt;rc 8&gt;&lt;rd 4&gt;&lt;t&gt;) and the legacy hex list; hex sequences must have an even number of digits and random junk above 1280 bytes warns about fragmentation. “Generate” fills every field with fresh random values — every user must download their config again afterwards.</p>
     </fieldset>
+    <label class="check break-confirm"><input type="checkbox" name="confirm_client_break" value="on">
+      I understand: changing <b>S1–S4</b>, <b>H1–H4</b>, <b>HeaderProtectionKey</b> or <b>RandomTrailers</b> (or enabling AmneziaWG) disconnects every user of this interface until they re-import their config.</label>
     {{if eq .IsAWG 1}}
     <fieldset class="adv">
       <legend>AmneziaWG 3.x parameters (third line)</legend>
@@ -110,7 +112,7 @@
       <div class="grid3">
         <label>KeepaliveTimeout (s)<input name="keepalive_timeout" value="{{.KeepaliveTimeout}}" class="input" placeholder="eg. 20-30"></label>
         <label class="check"><input type="checkbox" name="rand_trailers" {{if eq .RandTrailers 1}}checked{{end}}> RandomTrailers (two-sided!)</label>
-        <label class="check"><input type="checkbox" name="no_cookies" {{if eq .NoCookies 1}}checked{{end}}> DisableCookies (server-side)</label>
+        <label class="check"><input type="checkbox" name="no_cookies" {{if eq .NoCookies 1}}checked{{end}}> DisableCookies (this server only — clients keep their own setting)</label>
       </div>
     </fieldset>
     {{end}}

@@ -20,17 +20,21 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type peerJSON struct {
-		ID            int64  `json:"id"`
-		Enabled       bool   `json:"enabled"`
-		Online        bool   `json:"online"`
-		SpeedRx       int64  `json:"speed_rx"`
-		SpeedTx       int64  `json:"speed_tx"`
-		RxTotal       int64  `json:"rx_total"`
-		TxTotal       int64  `json:"tx_total"`
-		MonthUsed     int64  `json:"month_used"`
-		QuotaBytes    int64  `json:"quota_bytes"`
-		LastHandshake int64  `json:"last_handshake"`
-		ExpiresAt     string `json:"expires_at"`
+		ID            int64 `json:"id"`
+		Enabled       bool  `json:"enabled"`
+		Online        bool  `json:"online"`
+		SpeedRx       int64 `json:"speed_rx"`
+		SpeedTx       int64 `json:"speed_tx"`
+		RxTotal       int64 `json:"rx_total"`
+		TxTotal       int64 `json:"tx_total"`
+		MonthUsed     int64 `json:"month_used"`
+		QuotaBytes    int64 `json:"quota_bytes"`
+		LastHandshake int64 `json:"last_handshake"`
+		// AgeSeconds is computed with the SERVER clock: a browser
+		// whose clock is minutes off cannot corrupt the displayed
+		// handshake age (the old "9m ago" bug).
+		AgeSeconds int64  `json:"age_seconds"`
+		ExpiresAt  string `json:"expires_at"`
 	}
 	type ifaceJSON struct {
 		ID      int64      `json:"id"`
@@ -71,6 +75,12 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 				QuotaBytes:    p.QuotaBytes,
 				LastHandshake: hs,
 				ExpiresAt:     p.ExpiresAt,
+			}
+			if hs > 0 {
+				pj.AgeSeconds = now.Unix() - hs
+				if pj.AgeSeconds < 0 {
+					pj.AgeSeconds = 0
+				}
 			}
 			pj.MonthUsed, _ = s.Store.MonthUsage(p.ID, ym)
 			if pj.Online {

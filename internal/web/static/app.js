@@ -32,14 +32,42 @@
       return (f >= 100 ? f.toFixed(0) : f.toFixed(1)) + " " + units[i];
     }
     function fmtSpeed(n) { return n > 0 ? fmtBytes(n) + "/s" : "0 B/s"; }
-    function ago(ts) {
-      if (!ts) return "never";
-      var d = Math.floor(Date.now() / 1000) - ts;
+    // Handshake ages are computed in SERVER time: the browser clock can be
+    // minutes off (VM drift, wrong clock), which used to render a 20-second
+    // handshake as "9m ago" while the server-side green dot was correct.
+    // The page embeds data-server-now and every /api/stats response carries
+    // "now", so the offset is learned from the server and re-applied.
+    var serverOffset = 0;
+    function nowSec() { return Math.floor(Date.now() / 1000) + serverOffset; }
+    function fmtAge(d) {
       if (d < 5) return "just now";
       if (d < 60) return d + "s ago";
       if (d < 3600) return Math.floor(d / 60) + "m ago";
       if (d < 86400) return Math.floor(d / 3600) + "h ago";
       return Math.floor(d / 86400) + "d ago";
+    }
+    function ago(ts) {
+      if (!ts) return "never";
+      return fmtAge(nowSec() - ts);
+    }
+    function syncServerNow(sec) {
+      if (!sec || !isFinite(sec)) return;
+      var prev = serverOffset;
+      serverOffset = sec - Math.floor(Date.now() / 1000);
+      var warn = document.getElementById("clock-warn");
+      if (warn) {
+        var diff = Math.abs(serverOffset);
+        if (diff > 60) {
+          var mins = Math.round(diff / 60);
+          warn.textContent = "Your browser clock differs from the server by about " +
+            mins + " minute" + (mins === 1 ? "" : "s") +
+            " — times are shown in server time. Set your device clock automatically.";
+          warn.hidden = false;
+        } else {
+          warn.hidden = true;
+        }
+      }
+      if (Math.abs(serverOffset - prev) >= 1) refreshAges();
     }
 
     // ---- AWG parameter wizard: fill the interface form with random values
@@ -164,6 +192,11 @@
       });
     }
     refreshAges();
+    var rowsNow = document.getElementById("peer-rows");
+    if (rowsNow) {
+      var sn = parseInt(rowsNow.getAttribute("data-server-now"), 10);
+      if (sn > 0) syncServerNow(sn);
+    }
 
     // ---- live stats polling (dashboard) ----
     var rows = document.getElementById("peer-rows");
@@ -181,6 +214,7 @@
     }
 
     function update(data) {
+      if (data && data.now) syncServerNow(data.now);
       var ifcId = currentInterfaceId();
       var ifc = null;
       (data.interfaces || []).forEach(function (i) { if (i.id === ifcId) ifc = i; });
@@ -226,7 +260,12 @@
         var hs = tr.querySelector("[data-cell='handshake']");
         if (hs) {
           hs.setAttribute("data-ts", p.last_handshake);
-          hs.textContent = p.last_handshake > 0 ? ago(p.last_handshake) : "never";
+          if (p.age_seconds > 0) {
+            // server-computed age: immune to a wrong browser clock
+            hs.textContent = fmtAge(p.age_seconds);
+          } else {
+            hs.textContent = p.last_handshake > 0 ? ago(p.last_handshake) : "never";
+          }
         }
       });
     }

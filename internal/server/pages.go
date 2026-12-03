@@ -55,6 +55,11 @@ type dashboardData struct {
 	DefMTU     int64
 	DefKeep    int64
 	DefAllowed string
+	// ServerNow lets app.js compute handshake ages in SERVER time. The
+	// browser clock can be minutes off (VM drift, wrong timezone clock),
+	// which used to turn a 20-second-old handshake into "9m ago" while the
+	// server-side green dot stayed correct.
+	ServerNow int64
 	// TcErr: per-user speed-limit (tc) failures of the current interface,
 	// keyed by tunnel IPv4; the empty key marks a whole-tree failure.
 	TcErr map[string]string
@@ -247,7 +252,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		Events:  events,
 		SyncErr: syncErr,
 		DefDNS:  defDNS, DefMTU: defMTU, DefKeep: defKeep, DefAllowed: defAllowed,
-		TcErr: tcErr,
+		ServerNow: now.Unix(),
+		TcErr:     tcErr,
 	}, http.StatusOK)
 }
 

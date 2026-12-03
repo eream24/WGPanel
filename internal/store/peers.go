@@ -30,27 +30,37 @@ type Peer struct {
 	Jc, Jmin, Jmax     int
 	I1, I2, I3, I4, I5 string
 	Cpad               string // per-user ContentPaddingAddition (AWG 3, client-side; empty = inherit/off)
-	SpeedMbps          int    // per-user speed limit in Mbit/s, 0 = unlimited
-	Enabled            int
-	ExpiresAt          string
-	QuotaBytes         int64
-	Notes              string
-	RxTotal            int64
-	TxTotal            int64
-	LastRxRaw          int64
-	LastTxRaw          int64
-	LiveRx             int64
-	LiveTx             int64
-	SpeedRx            int64
-	SpeedTx            int64
-	LastHandshake      int64
-	CreatedAt          string
-	UpdatedAt          string
+	// Per-user AmneziaWG 3.x CLIENT-side options. Empty = not written into
+	// the client config. They never need to match the server; the admin opts
+	// in per user because old client apps reject unknown keys.
+	RekeyAfterTime   string // seconds, number or "lo-hi"
+	RekeyTimeout     string // seconds, number or "lo-hi"
+	RejectAfterTime  string // seconds, number or "lo-hi"
+	KeepaliveTimeout string // seconds, number or "lo-hi"
+	MaxHsAttempts    string // MaxHandshakeAttempts, number or "lo-hi"
+	KeepaliveRange   string // PersistentKeepalive as "lo-hi" (AWG 3.1+ clients only)
+	SpeedMbps        int    // per-user speed limit in Mbit/s, 0 = unlimited
+	Enabled          int
+	ExpiresAt        string
+	QuotaBytes       int64
+	Notes            string
+	RxTotal          int64
+	TxTotal          int64
+	LastRxRaw        int64
+	LastTxRaw        int64
+	LiveRx           int64
+	LiveTx           int64
+	SpeedRx          int64
+	SpeedTx          int64
+	LastHandshake    int64
+	CreatedAt        string
+	UpdatedAt        string
 }
 
 const peerCols = `id, interface_id, name, public_key, private_key, preshared_key,
         allowed_ips, client_allowed_ips, ipv4_address, ipv6_address, endpoint, dns, keepalive, mtu,
         jc, jmin, jmax, i1, i2, i3, i4, i5, cpad,
+        rekey_after_time, rekey_timeout, reject_after_time, keepalive_timeout, max_hs_attempts, keepalive_range,
         speed_mbps,
         enabled, expires_at, quota_bytes, notes,
         rx_total, tx_total, last_rx_raw, last_tx_raw, live_rx, live_tx, speed_rx, speed_tx,
@@ -62,6 +72,7 @@ func scanPeer(row interface{ Scan(...any) error }) (*Peer, error) {
 		&p.AllowedIPs, &p.ClientAllowedIPs, &p.IPv4Address, &p.IPv6Address, &p.Endpoint, &p.Dns,
 		&p.Keepalive, &p.MTU,
 		&p.Jc, &p.Jmin, &p.Jmax, &p.I1, &p.I2, &p.I3, &p.I4, &p.I5, &p.Cpad,
+		&p.RekeyAfterTime, &p.RekeyTimeout, &p.RejectAfterTime, &p.KeepaliveTimeout, &p.MaxHsAttempts, &p.KeepaliveRange,
 		&p.SpeedMbps,
 		&p.Enabled, &p.ExpiresAt, &p.QuotaBytes, &p.Notes,
 		&p.RxTotal, &p.TxTotal, &p.LastRxRaw, &p.LastTxRaw, &p.LiveRx, &p.LiveTx,
@@ -167,15 +178,17 @@ func (s *Store) CreatePeer(p *Peer) (int64, error) {
                 (interface_id, name, public_key, private_key, preshared_key,
                  allowed_ips, client_allowed_ips, ipv4_address, ipv6_address, endpoint, dns, keepalive, mtu,
                  jc, jmin, jmax, i1, i2, i3, i4, i5, cpad,
+                 rekey_after_time, rekey_timeout, reject_after_time, keepalive_timeout, max_hs_attempts, keepalive_range,
                  speed_mbps,
                  enabled, expires_at, quota_bytes, notes,
                  rx_total, tx_total, last_rx_raw, last_tx_raw, live_rx, live_tx, speed_rx, speed_tx, last_handshake,
                  created_at, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		p.InterfaceID, p.Name, p.PublicKey, p.PrivateKey, p.PresharedKey,
 		p.AllowedIPs, p.ClientAllowedIPs, p.IPv4Address, p.IPv6Address, p.Endpoint, p.Dns,
 		p.Keepalive, p.MTU,
 		p.Jc, p.Jmin, p.Jmax, p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad,
+		p.RekeyAfterTime, p.RekeyTimeout, p.RejectAfterTime, p.KeepaliveTimeout, p.MaxHsAttempts, p.KeepaliveRange,
 		p.SpeedMbps,
 		p.Enabled, p.ExpiresAt, p.QuotaBytes, p.Notes,
 		p.RxTotal, p.TxTotal, p.LastRxRaw, p.LastTxRaw, p.LiveRx, p.LiveTx,
@@ -190,14 +203,16 @@ func (s *Store) CreatePeer(p *Peer) (int64, error) {
 // UpdatePeerEditable persists all admin-editable peer fields.
 func (s *Store) UpdatePeerEditable(p *Peer) error {
 	_, err := s.DB.Exec(`UPDATE peers SET
-                name=?, allowed_ips=?, client_allowed_ips=?, endpoint=?, dns=?, keepalive=?, mtu=?,
+                name=?, ipv4_address=?, ipv6_address=?, allowed_ips=?, client_allowed_ips=?, endpoint=?, dns=?, keepalive=?, mtu=?,
                 jc=?, jmin=?, jmax=?, i1=?, i2=?, i3=?, i4=?, i5=?, cpad=?,
+                rekey_after_time=?, rekey_timeout=?, reject_after_time=?, keepalive_timeout=?, max_hs_attempts=?, keepalive_range=?,
                 speed_mbps=?,
                 expires_at=?, quota_bytes=?, notes=?,
                 updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 WHERE id=?`,
-		p.Name, p.AllowedIPs, p.ClientAllowedIPs, p.Endpoint, p.Dns, p.Keepalive, p.MTU,
+		p.Name, p.IPv4Address, p.IPv6Address, p.AllowedIPs, p.ClientAllowedIPs, p.Endpoint, p.Dns, p.Keepalive, p.MTU,
 		p.Jc, p.Jmin, p.Jmax, p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad,
+		p.RekeyAfterTime, p.RekeyTimeout, p.RejectAfterTime, p.KeepaliveTimeout, p.MaxHsAttempts, p.KeepaliveRange,
 		p.SpeedMbps,
 		p.ExpiresAt, p.QuotaBytes, p.Notes, p.ID)
 	return err

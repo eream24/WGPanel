@@ -240,7 +240,13 @@ func (s *Server) handlePeerCreate(w http.ResponseWriter, r *http.Request) {
 		p.I4 = strings.TrimSpace(r.FormValue("i4"))
 		p.I5 = strings.TrimSpace(r.FormValue("i5"))
 		p.Cpad = strings.TrimSpace(r.FormValue("cpad"))
-		if msgs, _ := validateAWGClientOverride(ifc, p.Jc, p.Jmin, p.Jmax, p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad); len(msgs) > 0 {
+		p.RekeyAfterTime = strings.TrimSpace(r.FormValue("rekey_after_time"))
+		p.RekeyTimeout = strings.TrimSpace(r.FormValue("rekey_timeout"))
+		p.RejectAfterTime = strings.TrimSpace(r.FormValue("reject_after_time"))
+		p.KeepaliveTimeout = strings.TrimSpace(r.FormValue("keepalive_timeout"))
+		p.MaxHsAttempts = strings.TrimSpace(r.FormValue("max_hs_attempts"))
+		p.KeepaliveRange = strings.TrimSpace(r.FormValue("keepalive_range"))
+		if msgs, _ := validateAWGClientOverride(ifc, p); len(msgs) > 0 {
 			redirectSame(w, r, "", awgErrorsToFlash(msgs))
 			return
 		}
@@ -336,9 +342,15 @@ func (s *Server) handlePeerEdit(w http.ResponseWriter, r *http.Request) {
 		p.I4 = strings.TrimSpace(r.FormValue("i4"))
 		p.I5 = strings.TrimSpace(r.FormValue("i5"))
 		p.Cpad = strings.TrimSpace(r.FormValue("cpad"))
+		p.RekeyAfterTime = strings.TrimSpace(r.FormValue("rekey_after_time"))
+		p.RekeyTimeout = strings.TrimSpace(r.FormValue("rekey_timeout"))
+		p.RejectAfterTime = strings.TrimSpace(r.FormValue("reject_after_time"))
+		p.KeepaliveTimeout = strings.TrimSpace(r.FormValue("keepalive_timeout"))
+		p.MaxHsAttempts = strings.TrimSpace(r.FormValue("max_hs_attempts"))
+		p.KeepaliveRange = strings.TrimSpace(r.FormValue("keepalive_range"))
 	}
 	if !validCIDRList(p.AllowedIPs) || !validPeerNetFields(p.ClientAllowedIPs, p.Dns, p.Endpoint, p.Keepalive, p.MTU) ||
-		!noLineBreaks(p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad) {
+		!noLineBreaks(p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad, p.RekeyAfterTime, p.RekeyTimeout, p.RejectAfterTime, p.KeepaliveTimeout, p.MaxHsAttempts, p.KeepaliveRange) {
 		redirectSame(w, r, "", "invalid")
 		return
 	}
@@ -353,7 +365,7 @@ func (s *Server) handlePeerEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if ifc.IsAWG == 1 {
-		if msgs, awgWarns := validateAWGClientOverride(ifc, p.Jc, p.Jmin, p.Jmax, p.I1, p.I2, p.I3, p.I4, p.I5, p.Cpad); len(msgs) > 0 {
+		if msgs, awgWarns := validateAWGClientOverride(ifc, p); len(msgs) > 0 {
 			redirectSame(w, r, "", awgErrorsToFlash(msgs))
 			return
 		} else if len(awgWarns) > 0 {
@@ -628,6 +640,15 @@ func (s *Server) handleSettingsInterface(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	// Snapshot the values that MUST match on both ends. Changing them on
+	// an interface that already has users disconnects every user until
+	// they re-import their config, so the form has to carry an explicit
+	// confirmation (confirm_client_break=on).
+	oldIsAWG := ifc.IsAWG
+	oldHpk := ifc.Hpk
+	oldRT := ifc.RandTrailers
+	oldS := [4]int{ifc.S1, ifc.S2, ifc.S3, ifc.S4}
+	oldH := [4]string{ifc.H1, ifc.H2, ifc.H3, ifc.H4}
 	// the kernel device name never changes after creation: renaming it would
 	// orphan the running device and make the next bring-up fail
 	ifc.Name = strings.TrimSpace(r.FormValue("name"))
@@ -686,6 +707,17 @@ func (s *Server) handleSettingsInterface(w http.ResponseWriter, r *http.Request)
 	if len(msgs) > 0 {
 		redirectSame(w, r, "", awgErrorsToFlash(msgs))
 		return
+	}
+	// A change to S1-S4 / H1-H4 / HeaderProtectionKey / RandomTrailers
+	// (or switching WireGuard <-> AmneziaWG) invalidates every client
+	// config of this interface. Refuse to save it silently when the
+	// interface already has users: the admin must tick the explicit
+	// confirmation checkbox on the settings form.
+	if awgChangeBreaksClients(oldIsAWG, oldHpk, oldRT, oldS, oldH, ifc) {
+		if n, _ := s.Store.CountPeers(ifc.ID); n > 0 && r.FormValue("confirm_client_break") != "on" {
+			redirectSame(w, r, "", "this change disconnects every user of this interface (S1–S4, H1–H4, HeaderProtectionKey and RandomTrailers must match on both ends) — tick the confirmation box to save")
+			return
+		}
 	}
 	if err := s.Store.UpdateInterface(ifc); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

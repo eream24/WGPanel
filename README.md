@@ -55,7 +55,47 @@ delta = cur >= lastRaw ? cur - lastRaw   // normal growth
 `lastRaw < 0` means "no baseline yet" (after import or when a peer re-appears), so the first
 sighting sets the baseline and does not count pre-existing traffic.
 
+## What's new in v1.4.0 — UI responsiveness & accessibility
+
+A dedicated UI review (Chromium 158 headless, 320–1920 px widths, light + dark themes,
+40 test users) drove these fixes:
+
+- **No more horizontal overflow.** The two-column peer layout uses shrinkable
+  `minmax(0, 1fr)` tracks (the client-config card no longer leaves the window on
+  1024–1366 px laptops), form grids collapse fluidly (`auto-fit`), event messages,
+  user names and inline code wrap anywhere, and the settings checkbox rows wrap
+  inside their card.
+- **Mobile shell.** Below 960 px the sidebar becomes a compact horizontal header
+  (~55 px tall instead of a 257 px block that ate a third of the screen in portrait
+  and two thirds in landscape); the add-user popover becomes a centered, scrollable
+  modal (it used to open inside the narrow header row and inflate it to ~2200 px);
+  the users table keeps a sticky **User** column while the remaining columns scroll
+  horizontally.
+- **The empty yellow bar is gone.** The clock-skew banner carries the `hidden`
+  attribute, but `.flash { display: flex }` outranked it — a 24 px empty strip sat
+  on top of every page. `[hidden] { display: none !important; }` wins now.
+- **Touch targets ≥ 44 px and text ≥ 12 px on phones.** Row buttons (View / Disable
+  / Delete, Log out) were 30 px tall, username links 16 px, checkboxes 13×16; badges,
+  table headers, IP lines and chart axis text were 10–11.5 px.
+- **WCAG AA contrast in light AND dark mode.** The amber Disable button was 2.35:1,
+  the "disabled" badge 3.4:1, muted text 4.14:1 and the light end of the primary
+  gradient 3.6:1 for white text. All soft-button/badge pairs, muted text, links and
+  both gradient stops were re-tinted so every text pair is ≥ 4.5:1 in both themes;
+  disabled rows dim via text color instead of opacity, so badges and buttons keep
+  full contrast.
+- **Theme follows the OS.** The default now tracks `prefers-color-scheme` (live),
+  an explicit toggle choice is still remembered and wins.
+- **RTL-safe names.** `dir="auto"` on user names, notes and event messages so
+  Persian/Arabic names mixed with Latin text and punctuation render correctly.
+- **Traffic chart.** The legend no longer overlaps the top gridline ("4.5 TB" label);
+  on narrow screens the chart scrolls horizontally instead of shrinking its labels
+  to ~5 px.
+- **Peer page.** The title shows "User details" (the user name appeared twice), the
+  status card shows a one-line "never" instead of a wrapping "never connected", and
+  the header card now has the same bottom spacing as every other card.
+
 ## Features
+
 
 - Dashboard: online users, live per-user speed (bytes/s between polls), lifetime totals,
   month totals, 14-day SVG traffic chart, recent audit events

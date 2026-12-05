@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <meta name="csrf" content="{{.CSRF}}">
 <title>{{.Title}} · WGPanel</title>
-<link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js"></script>
+<link rel="stylesheet" href="/static/app.css?v={{assetV}}">
+<script src="/static/app.js?v={{assetV}}"></script>
 </head>
 <body>
 {{if .User}}

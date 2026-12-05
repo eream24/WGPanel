@@ -3,12 +3,22 @@
   "use strict";
 
   // ---- theme: applied before first paint (script is loaded from <head>) ----
-  // Instant switch: no transition animations anywhere in the stylesheet.
+  // Default follows the OS via prefers-color-scheme; an explicit choice made
+  // with the toggle button is stored in localStorage and always wins. While no
+  // explicit choice is stored, the panel keeps live-following OS changes.
   (function () {
-    var dark = null;
-    try { dark = localStorage.getItem("wgpanel-theme"); } catch (e) {}
-    if (dark === "dark") document.documentElement.classList.add("dark");
-    // default stays light ("light" or unknown values need no class)
+    var stored = null;
+    try { stored = localStorage.getItem("wgpanel-theme"); } catch (e) {}
+    var mql = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    function apply(dark) { document.documentElement.classList.toggle("dark", !!dark); }
+    if (stored === "dark") apply(true);
+    else if (stored === "light") apply(false);
+    else apply(mql ? mql.matches : false);
+    if (!stored && mql) {
+      var onChange = function (e) { apply(e.matches); };
+      if (mql.addEventListener) mql.addEventListener("change", onChange);
+      else if (mql.addListener) mql.addListener(onChange);
+    }
   })();
 
   function init() {
@@ -145,6 +155,19 @@
         if (!window.confirm("This action cannot be undone. Continue?")) {
           e.preventDefault();
         }
+      }
+    });
+
+    // ---- dropdown popovers (add user): close on outside click / Escape ----
+    document.addEventListener("click", function (e) {
+      var open = document.querySelector("details.dropdown[open]");
+      if (open && !open.contains(e.target)) open.removeAttribute("open");
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        document.querySelectorAll("details.dropdown[open]").forEach(function (d) {
+          d.removeAttribute("open");
+        });
       }
     });
 

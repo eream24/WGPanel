@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="card peer-head">
   <div>
-    <h2 class="peer-title">{{.Peer.Name}} <span class="dot {{.Peer.OnlineClass}}"></span>
+    <h2 class="peer-title"><span dir="auto">{{.Peer.Name}}</span> <span class="dot {{.Peer.OnlineClass}}"></span>
       {{if eq .Peer.Enabled 0}}<span class="badge off">disabled</span>{{end}}
       {{if gt .Peer.SpeedMbps 0}}{{if or .TcErr .TcTreeErr}}<span class="badge tcwarn" title="Speed limit could NOT be applied by the kernel: {{if .TcErr}}{{.TcErr}}{{else}}{{.TcTreeErr}}{{end}}">limit failed</span>{{else}}<span class="badge lim" title="Speed limit, both directions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V7"/><path d="M4 11l4-4 4 4"/><path d="M16 4v13"/><path d="M12 13l4 4 4-4"/></svg>{{.Peer.SpeedMbps}} Mb/s</span>{{end}}{{end}}
     </h2>
@@ -20,7 +20,7 @@
 </div>
 
 <section class="cards">
-  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Status</div><div class="stat-value">{{if .Peer.Online}}online{{else}}{{if eq .Peer.Enabled 0}}disabled{{else if gt .Peer.LastHandshake 0}}offline{{else}}never connected{{end}}{{end}}</div></div>
+  <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Status</div><div class="stat-value">{{if .Peer.Online}}online{{else}}{{if eq .Peer.Enabled 0}}disabled{{else if gt .Peer.LastHandshake 0}}offline{{else}}never{{end}}{{end}}</div></div>
   <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>This month</div><div class="stat-value">{{formatBytes .MonthUsed}}{{if gt .Peer.QuotaBytes 0}} <span class="muted">/ {{formatBytes .Peer.QuotaBytes}}</span>{{end}}</div></div>
   <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>Total down / up</div><div class="stat-value">{{formatBytes .Peer.TxTotal}} · {{formatBytes .Peer.RxTotal}}</div></div>
   <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>Speed down / up</div><div class="stat-value">{{formatSpeed .Peer.SpeedTx}} · {{formatSpeed .Peer.SpeedRx}}</div></div>
@@ -28,7 +28,7 @@
 
 <section class="card">
   <div class="card-head"><h2>Traffic — last 30 days</h2></div>
-  {{.Chart}}
+  <div class="chart-scroll">{{.Chart}}</div>
 </section>
 
 <div class="two-col">
@@ -37,7 +37,7 @@
     <form method="post" action="/peers/{{.Peer.ID}}/edit" class="grid-form">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <input type="hidden" name="back" value="/peers/{{.Peer.ID}}">
-      <label>Name <input name="name" value="{{.Peer.Name}}" required maxlength="64" class="input"></label>
+      <label>Name <input name="name" value="{{.Peer.Name}}" required maxlength="64" class="input" dir="auto"></label>
       <div class="grid2">
         <label>Monthly quota (GB, empty = unlimited) <input name="quota_gb" inputmode="decimal" value="{{if gt .Peer.QuotaBytes 0}}{{printf "%.0f" (divf .Peer.QuotaBytes 1073741824)}}{{end}}" class="input"></label>
         <label>Expires (empty = never) <input type="date" name="expires" value="{{if .Peer.ExpiresDate}}{{.Peer.ExpiresDate}}{{end}}" class="input"></label>
@@ -55,7 +55,7 @@
       <label>Speed limit (Mbit/s, empty = unlimited)
         <input name="speed_mbps" inputmode="numeric" value="{{if gt .Peer.SpeedMbps 0}}{{.Peer.SpeedMbps}}{{end}}" class="input" placeholder="unlimited">
         <span class="muted small">Per-user tc shaping on the tunnel: download (server &rarr; user) is shaped smoothly, upload (user &rarr; server) is policed. Takes effect after &ldquo;Save changes&rdquo;.</span></label>
-      <label>Notes <input name="notes" value="{{.Peer.Notes}}" class="input"></label>
+      <label>Notes <input name="notes" value="{{.Peer.Notes}}" class="input" dir="auto"></label>
       <fieldset class="adv">
         <legend>Preshared key (PSK)</legend>
         {{if .Peer.PresharedKey}}

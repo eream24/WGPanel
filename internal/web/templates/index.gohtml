@@ -19,7 +19,7 @@
 
 <section class="card">
   <div class="card-head"><h2>Traffic — last 14 days</h2></div>
-  {{.Chart}}
+  <div class="chart-scroll">{{.Chart}}</div>
 </section>
 
 <section class="card">
@@ -33,7 +33,7 @@
           <form method="post" action="/peers/create" class="grid-form">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <input type="hidden" name="back" value="/">
-            <label>Name <input name="name" required maxlength="64" class="input"></label>
+            <label>Name <input name="name" required maxlength="64" class="input" dir="auto"></label>
             <label class="check psk-check"><input type="checkbox" name="psk" value="1" checked>
               Generate preshared key (recommended) &mdash; a 256-bit PSK is generated server-side and stored with this user. The client config will include it.</label>
             <div class="grid2">
@@ -46,7 +46,7 @@
               <label>DNS override <input name="dns" value="{{.DefDNS}}" class="input"></label>
               <label>Keepalive (s) <input name="keepalive" value="{{.DefKeep}}" inputmode="numeric" class="input"></label>
             </div>
-            <label>Notes <input name="notes" class="input"></label>
+            <label>Notes <input name="notes" class="input" dir="auto"></label>
             {{if eq .Cur.IsAWG 1}}
             <fieldset class="adv">
               <legend>AmneziaWG per-client overrides (optional)</legend>
@@ -83,15 +83,14 @@
   <div class="table-wrap">
     <table class="peers">
       <thead><tr>
-        <th></th><th>User</th><th>Speed ↓/↑</th><th>Total ↓/↑</th><th>Month / quota</th><th>Handshake</th><th>Expires</th><th>Actions</th>
+        <th>User</th><th>Speed ↓/↑</th><th>Total ↓/↑</th><th>Month / quota</th><th>Handshake</th><th>Expires</th><th>Actions</th>
       </tr></thead>
       <tbody id="peer-rows" data-server-now="{{.ServerNow}}">
       {{$csrf := .CSRF}}
       {{range .Peers}}
       <tr class="peer {{.OnlineClass}}" data-peer="{{.ID}}">
-        <td><span class="dot {{.OnlineClass}}" data-cell="dot"></span></td>
         <td>
-          <a href="/peers/{{.ID}}" class="peername">{{.Name}}</a>
+          <span class="dot {{.OnlineClass}}" data-cell="dot"></span><a href="/peers/{{.ID}}" class="peername" dir="auto">{{.Name}}</a>
           {{if eq .Enabled 0}}<span class="badge off">disabled</span>{{end}}
           {{if and (gt .QuotaBytes 0) (ge .QuotaPct 100.0)}}<span class="badge quota">quota</span>{{end}}
           {{if gt .SpeedMbps 0}}{{if or (index $.TcErr .IPv4Address) (index $.TcErr "")}}<span class="badge tcwarn" title="Speed limit could NOT be applied by the kernel: {{if index $.TcErr .IPv4Address}}{{index $.TcErr .IPv4Address}}{{else}}{{index $.TcErr ""}}{{end}}">limit failed</span>{{else}}<span class="badge lim" title="Speed limit, both directions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V7"/><path d="M4 11l4-4 4 4"/><path d="M16 4v13"/><path d="M12 13l4 4 4-4"/></svg>{{.SpeedMbps}} Mb/s</span>{{end}}{{end}}
@@ -124,7 +123,7 @@
   <div class="card-head"><h2>Recent events</h2></div>
   <ul class="events">
   {{range .Events}}
-    <li><span class="ev-ts mono">{{formatDateTime .TS}}</span><span class="ev-type">{{.Type}}</span><span>{{.Message}}</span></li>
+    <li><span class="ev-ts mono">{{formatDateTime .TS}}</span><span class="ev-type">{{.Type}}</span><span class="ev-msg" dir="auto">{{.Message}}</span></li>
   {{else}}
     <li class="muted">No events yet.</li>
   {{end}}

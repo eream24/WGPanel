@@ -5,19 +5,25 @@
   --card: #FFFFFF;
   --border: #E7E9F2;
   --text: #171A2E;
-  --muted: #707593;
-  --accent: #5B5FE0;
-  --accent-2: #9B6BF3;
+  /* muted/accent/soft pairs and every text-on-soft pair below pass WCAG AA
+     (>= 4.5:1) on both --card and --bg; see release notes v1.4.0 */
+  --muted: #61667F;
+  --accent: #4E52CC;
+  --accent-2: #7B57E8;
   --accent-soft: #EEEFFE;
-  --green: #1FA35B;
+  --green: #157A45;
   --green-soft: #E4F7EC;
-  --red: #E5484D;
+  --red: #C0333B;
   --red-soft: #FDEBEB;
-  --amber: #DD8F00;
+  --amber: #8A5800;
   --amber-soft: #FBF2DC;
   --track: #EDEFF5;
-  --rx: #5B5FE0;
-  --tx: #A5A8F0;
+  --rx: #4E52CC;
+  --tx: #7F84E0;
+  /* primary-button gradient: stops are dark enough for white text (>= 4.5:1) */
+  --btn-a: #4E52CC;
+  --btn-b: #7B57E8;
+  --qbar-warn: #A96B00;
   --shadow: 0 1px 2px rgba(23, 26, 49, .05);
   --shadow-pop: 0 18px 50px rgba(23, 26, 49, .18);
   --conf-bg: #171A24;
@@ -32,6 +38,10 @@ html.dark {
   --muted: #8C91A9;
   --accent: #7F83F2;
   --accent-2: #A98CF7;
+  /* darker gradient stops: white button text stays >= 4.5:1 in dark mode too */
+  --btn-a: #5751C4;
+  --btn-b: #744DD8;
+  --qbar-warn: #FFC53D;
   --accent-soft: #22253D;
   --green: #3DDC84;
   --green-soft: #15301F;
@@ -48,6 +58,9 @@ html.dark {
   --conf-text: #E7E9F2;
 }
 * { box-sizing: border-box; }
+/* the JS shows/hides #clock-warn via the hidden attribute; without this the
+   .flash display:flex rule won and an EMPTY yellow bar sat on every page */
+[hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
@@ -60,6 +73,8 @@ body {
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: none; }
 code, .mono, .conf { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+code { overflow-wrap: anywhere; }
+img { max-width: 100%; height: auto; }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 h1, h2 { margin: 0; font-weight: 700; letter-spacing: -.2px; }
@@ -86,9 +101,9 @@ h2 { font-size: 15.5px; }
 }
 .logo-badge svg { width: 20px; height: 20px; }
 .brand-name b { display: block; font-size: 16px; letter-spacing: -.3px; color: var(--text); }
-.brand-name span { display: block; font-size: 10px; color: var(--muted); font-weight: 600; letter-spacing: .5px; }
+.brand-name span { display: block; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .4px; }
 .nav { display: flex; flex-direction: column; gap: 3px; }
-.nav-sep { margin: 16px 10px 7px; font-size: 10.5px; font-weight: 700; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; }
+.nav-sep { margin: 16px 10px 7px; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; }
 .navlink {
   display: flex; align-items: center; gap: 11px;
   padding: 9.5px 12px; border-radius: 11px;
@@ -130,11 +145,30 @@ h2 { font-size: 15.5px; }
 html.dark .icon-sun { display: block; }
 html.dark .icon-moon { display: none; }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding: 14px 0 24px; }
+/* <= 960px: the sidebar becomes a compact horizontal header strip. The old
+   static block ate 257px of height on every page (a third of a phone screen
+   in portrait, two thirds in landscape) before any content. */
 @media (max-width: 960px) {
   .app { display: block; }
-  .sidebar { position: static; width: auto; border-right: 0; border-bottom: 1px solid var(--border); }
-  .main { margin-left: 0; padding: 20px 16px 26px; }
-  .side-foot { margin-top: 10px; }
+  .sidebar {
+    position: static; width: auto; border-right: 0;
+    border-bottom: 1px solid var(--border);
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    gap: 4px 8px; padding: 10px 14px;
+  }
+  .brand { padding: 2px 6px 2px 0; gap: 9px; }
+  .logo-badge { width: 30px; height: 30px; border-radius: 9px; box-shadow: none; }
+  .logo-badge svg { width: 16px; height: 16px; }
+  .brand-name b { font-size: 14.5px; }
+  .brand-name span { display: none; }
+  .nav { flex-direction: row; flex-wrap: wrap; gap: 4px 2px; }
+  .navlink { padding: 10px 12px; border-radius: 10px; font-size: 13px; }
+  .navlink svg { width: 15px; height: 15px; }
+  .nav-sep { display: none; }
+  .tabs { flex-direction: row; flex-wrap: wrap; gap: 4px 2px; }
+  .tab { padding: 10px 11px; border-radius: 10px; }
+  .side-foot { margin: 0 0 0 auto; padding: 4px 4px 4px 10px; background: transparent; border: 0; border-radius: 0; }
+  .main { margin-left: 0; padding: 16px 14px 26px; }
 }
 
 /* ---------- bento cards ---------- */
@@ -155,10 +189,15 @@ html.dark .icon-moon { display: none; }
 .stat-value { font-size: 26px; font-weight: 800; letter-spacing: -.6px; margin-top: 6px; }
 .stat-value .muted { font-weight: 600; }
 section.card { margin-bottom: 14px; }
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tools .input { width: 210px; }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.tools .input { width: 210px; min-width: 0; }
+/* minmax(0,1fr): a plain 1fr column cannot shrink below the min-content width
+   of its children (the pre config block), which pushed the client-config card
+   out of the window on 1024-1366px laptops and clipped the edit form on
+   phones. min-width: 0 on the children lets the grid shrink them instead. */
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.two-col > * { min-width: 0; }
 .two-col section.card { margin-bottom: 0; }
 .peer-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .peer-head .muted { margin-top: 4px; }
@@ -169,13 +208,24 @@ section.card { margin-bottom: 14px; }
 .inline { display: inline; }
 .row-end { display: flex; justify-content: flex-end; margin-top: 6px; }
 @media (max-width: 900px) {
-  .cards { grid-template-columns: repeat(2, 1fr); }
-  .two-col { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .two-col { grid-template-columns: minmax(0, 1fr); }
   .two-col section.card { margin-bottom: 14px; }
+}
+@media (max-width: 700px) {
+  /* full-width tools row: filter input grows, the Add button wraps below it
+     instead of producing a messy half-broken layout. Direct-child selector —
+     a descendant match also hits the add-user form inputs inside the popover,
+     where flex-basis 150px becomes HEIGHT inside the column-flex labels. */
+  .card-head .tools { width: 100%; }
+  .card-head .tools > .input { flex: 1 1 150px; width: auto; }
 }
 @media (max-width: 560px) {
   .cards { grid-template-columns: 1fr; }
 }
+
+/* ---------- peer page ---------- */
+.peer-head { margin-bottom: 14px; }
 
 /* ---------- flash ---------- */
 .flash {
@@ -200,6 +250,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
   font: inherit;
   font-size: 14px;
   width: 100%;
+  min-width: 0;
 }
 .input::placeholder { color: var(--muted); opacity: .8; }
 .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
@@ -214,9 +265,9 @@ textarea.input { resize: vertical; font-family: ui-monospace, Menlo, Consolas, m
 }
 .btn:hover { border-color: var(--accent); }
 .btn.primary {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background: linear-gradient(135deg, var(--btn-a), var(--btn-b));
   border-color: transparent; color: #fff; font-weight: 700;
-  box-shadow: 0 6px 16px rgba(91, 95, 224, .35);
+  box-shadow: 0 6px 16px rgba(78, 82, 204, .35);
 }
 .btn.ok { color: var(--green); background: var(--green-soft); border-color: transparent; }
 .btn.warn { color: var(--amber); background: var(--amber-soft); border-color: transparent; }
@@ -224,23 +275,33 @@ textarea.input { resize: vertical; font-family: ui-monospace, Menlo, Consolas, m
 .btn.ghost { background: transparent; }
 .btn.sm { padding: 4.5px 11px; font-size: 12.5px; border-radius: 9px; }
 .btn.block { width: 100%; }
-input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
+input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
 
 /* ---------- peers table ---------- */
-.table-wrap { overflow-x: auto; }
-table.peers { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table.peers {
+  width: 100%; min-width: 640px; font-size: 13.5px;
+  /* separate (not collapse): sticky first column misplaces collapsed borders */
+  border-collapse: separate; border-spacing: 0;
+}
 table.peers th {
-  text-align: left; color: var(--muted); font-weight: 600; font-size: 11px;
-  text-transform: uppercase; letter-spacing: .7px;
+  text-align: left; color: var(--muted); font-weight: 600; font-size: 12px;
+  text-transform: uppercase; letter-spacing: .6px;
   padding: 9px 10px; border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
 table.peers td { padding: 11px 10px; border-bottom: 1px solid var(--track); vertical-align: middle; }
 table.peers tr:last-child td { border-bottom: none; }
-tr.peer.disabled td { opacity: .55; }
-.peername { color: var(--text); font-weight: 700; font-size: 13.5px; }
+/* disabled rows dim the TEXT via color instead of opacity, so the action
+   buttons and the state badge keep full contrast (the old td opacity .55
+   dragged the amber badge to 2.4:1) */
+tr.peer.disabled td { color: var(--muted); }
+tr.peer.disabled td .peername { color: var(--muted); }
+tr.peer.disabled .dot, tr.peer.disabled .qbar { opacity: .55; }
+td .dot { margin-right: 7px; }
+.peername { color: var(--text); font-weight: 700; font-size: 13.5px; overflow-wrap: anywhere; }
 .peername:hover { color: var(--accent); }
-.peer-ip { color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+.peer-ip { color: var(--muted); font-size: 12px; margin-top: 2px; }
 td.num { white-space: nowrap; font-weight: 600; line-height: 1.45; }
 td.actions { white-space: nowrap; }
 td.actions form { display: inline; margin-left: 6px; }
@@ -255,7 +316,7 @@ td .muted { font-weight: 500; }
 
 /* ---------- badges ---------- */
 .badge {
-  display: inline-block; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+  display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
   color: var(--muted); background: var(--track); margin-left: 6px; vertical-align: middle;
 }
 .badge.ok { color: var(--green); background: var(--green-soft); }
@@ -269,16 +330,19 @@ label.psk-check input { margin-top: 3px; }
 /* quota bar: SVG rect driven by the width ATTRIBUTE (CSP blocks style="" */
 .qbar { display: block; width: 120px; height: 6px; margin-top: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
 .qbar rect { fill: var(--accent); }
-.qbar.warn rect { fill: #F5A623; }
-.qbar.over rect { fill: #E5484D; }
+.qbar.warn rect { fill: var(--qbar-warn); }
+.qbar.over rect { fill: var(--red); }
 .badge.lim { color: var(--accent); background: var(--accent-soft); margin-left: 6px; }
 /* bidirectional (up+down) speed-limit icon inside the lim badge */
 .badge.lim svg { width: 11px; height: 11px; margin-right: 4px; vertical-align: -1px; }
 
 /* ---------- chart ---------- */
-svg.chart { width: 100%; height: auto; display: block; }
+/* narrow screens scroll the chart instead of shrinking it into unreadability
+   (a 720px-wide viewBox at 320px viewport rendered axis text at ~5px) */
+.chart-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+svg.chart { width: 100%; height: auto; display: block; min-width: 560px; }
 svg.chart .grid { stroke: var(--track); stroke-width: 1; }
-svg.chart .axis { fill: var(--muted); font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
+svg.chart .axis { fill: var(--muted); font-size: 12px; font-family: ui-monospace, Menlo, monospace; }
 svg.chart .legend { font-family: inherit; }
 svg.chart .bar-rx { fill: var(--rx); }
 svg.chart .bar-tx { fill: var(--tx); }
@@ -286,21 +350,27 @@ svg.chart .bar-tx { fill: var(--tx); }
 
 /* ---------- events ---------- */
 ul.events { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-ul.events li { display: flex; gap: 12px; padding: 7.5px 0; border-bottom: 1px solid var(--track); align-items: baseline; }
+ul.events li { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 7.5px 0; border-bottom: 1px solid var(--track); align-items: baseline; }
 ul.events li:last-child { border-bottom: none; }
 .ev-ts { color: var(--muted); white-space: nowrap; }
-.ev-type { color: var(--accent); font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; font-weight: 700; white-space: nowrap; background: var(--accent-soft); border-radius: 7px; padding: 1.5px 8px; }
+.ev-type { color: var(--accent); font-family: ui-monospace, Menlo, monospace; font-size: 12px; font-weight: 700; white-space: nowrap; background: var(--accent-soft); border-radius: 7px; padding: 1.5px 8px; }
+/* event messages carry user names that can be long and space-less; without
+   anywhere-wrapping one long name pushed the whole dashboard to 444px on a
+   320px phone */
+.ev-msg { overflow-wrap: anywhere; min-width: 0; flex: 1 1 auto; }
 
 /* ---------- forms ---------- */
 .grid-form { display: flex; flex-direction: column; gap: 12px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-fieldset.adv { border: 1.5px dashed var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+/* auto-fit fluid grids: columns collapse to 1 automatically as the card gets
+   narrower (the fixed 3/4-column grids overflowed the settings page between
+   641-960px and forced 614px page width on 320px phones); min(…,100%) guards
+   containers narrower than one track; min-width:0 lets inputs shrink */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 12px; }
+.grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 12px; }
+.grid2 > *, .grid3 > *, .grid4 > * { min-width: 0; }
+fieldset.adv { border: 1.5px dashed var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 fieldset.adv legend { color: var(--muted); font-size: 12px; font-weight: 700; padding: 0 6px; }
-@media (max-width: 640px) {
-  .grid2, .grid3, .grid4 { grid-template-columns: 1fr; }
-}
 
 /* ---------- dropdown add-user ---------- */
 .dropdown { position: relative; }
@@ -312,8 +382,20 @@ fieldset.adv legend { color: var(--muted); font-size: 12px; font-weight: 700; pa
   box-shadow: var(--shadow-pop);
   border-radius: 18px;
 }
+/* <= 960px the add-user popover becomes a centered modal: as a static block
+   it opened inside the narrow header row (x=92..378), overflowed its card and
+   inflated the header to ~2200px height */
 @media (max-width: 960px) {
-  .pop { position: static; width: auto; margin-top: 10px; }
+  .pop {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(560px, calc(100vw - 20px));
+    max-width: none;
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    overflow: auto; margin: 0; z-index: 100;
+    overscroll-behavior: contain;
+  }
 }
 
 /* ---------- login ---------- */
@@ -339,3 +421,23 @@ fieldset.adv legend { color: var(--muted); font-size: 12px; font-weight: 700; pa
 .danger-zone { display: flex; gap: 10px; margin-top: 14px; justify-content: flex-end; flex-wrap: wrap; }
 .peer-head .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .peer-head .actions form { display: inline; }
+
+/* ---------- touch targets (phones) ----------
+   Row buttons were 30px tall, the username link 16px and checkboxes 13x16 —
+   all under the 44px comfort minimum for touch. */
+@media (max-width: 700px) {
+  .btn { min-height: 44px; padding: 10px 16px; }
+  .btn.sm { min-height: 44px; padding: 10px 14px; font-size: 13.5px; }
+  .icon-btn { width: 44px; height: 44px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  label.check { min-height: 44px; padding: 6px 0; gap: 10px; }
+  .peername { display: inline-block; padding: 11px 0; }
+  .stat-value { font-size: 22px; }
+  /* keep the User column visible while the rest of the table scrolls */
+  table.peers th:first-child, table.peers td:first-child {
+    position: sticky; left: 0; z-index: 2;
+    background: var(--card);
+    box-shadow: 1px 0 0 var(--border);
+  }
+  table.peers thead th:first-child { z-index: 3; }
+}

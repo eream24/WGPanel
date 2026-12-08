@@ -8,7 +8,6 @@
   </form>
 </div>
 {{end}}
-<div id="clock-warn" class="flash warn" hidden></div>
 
 <section class="cards">
   <div class="card stat"><div class="stat-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Online</div><div class="stat-value"><span id="stat-online">{{.Sum.Online}}</span><span class="muted"> / {{.Sum.Total}}</span></div></div>
@@ -32,10 +31,12 @@
         <div class="pop card">
           <form method="post" action="/peers/create" class="grid-form">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <input type="hidden" name="back" value="/">
+            <input type="hidden" name="ifc" value="{{.CurID}}">
+            <input type="hidden" name="back" value="/?ifc={{.CurID}}">
+            {{if gt (len .Ifaces) 1}}<p class="muted small">New user is added to interface <b>{{.Cur.Device}}</b> (the tab you are viewing).</p>{{end}}
             <label>Name <input name="name" required maxlength="64" class="input" dir="auto"></label>
             <label class="check psk-check"><input type="checkbox" name="psk" value="1" checked>
-              Generate preshared key (recommended) &mdash; a 256-bit PSK is generated server-side and stored with this user. The client config will include it.</label>
+              <span>Generate preshared key (recommended) &mdash; a 256-bit PSK is generated server-side and stored with this user. The client config will include it.</span></label>
             <div class="grid2">
               <label>Monthly quota (GB, empty = unlimited) <input name="quota_gb" inputmode="decimal" class="input" placeholder="100"></label>
               <label>Expires (empty = never) <input type="date" name="expires" class="input"></label>

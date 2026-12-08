@@ -23,7 +23,7 @@ const liveTTL = 3 * time.Second
 // snapshot with a FRESH timestamp on every failed dump, so during a
 // fork/exec failure the dashboard kept presenting HOURS-old handshake data
 // as live — a peer that was connected right now stayed on its stale
-// "orange/idle" dot. Now: within the window the cached snapshot is served
+// dot. Now: within the window the cached snapshot is served
 // (slightly old data beats blank data); past the window the caller falls
 // back to the database values and the panel stops claiming freshness it
 // does not have. The moment dumps work again, fresh data flows within one

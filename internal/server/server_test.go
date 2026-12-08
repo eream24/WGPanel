@@ -544,7 +544,7 @@ func TestDashboardBadges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pv := peerView{Peer: *base, OnlineClass: "idle"}
+	pv := peerView{Peer: *base, OnlineClass: "offline"}
 	var out strings.Builder
 	err = tpl["index"].ExecuteTemplate(&out, "layout", dashboardData{
 		Common: Common{Title: "Dashboard", CSRF: "x"},

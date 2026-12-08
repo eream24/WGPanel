@@ -87,17 +87,17 @@
         <label>I5<input name="i5" value="{{.I5}}" class="input"></label>
       </div>
       <div class="row-end"><button type="button" class="btn sm" id="awg-random">Generate random valid values</button></div>
-      <p class="muted small">Values outside the recommended bands (Jc 3–7, S1/S2 15–150, S3 8–55, S4 4–27 except 16, S2 &ne; S1+56, S3 &ne; S2+28) SAVE with a warning — the S1–S4 and H1–H4 values MUST match on server and clients, so check the other side before changing them. Jmax above 1280 also warns (a junk packet larger than the system MTU can fragment). H1–H4 overlaps are refused (they break the handshake). I1–I5 accept the AmneziaWG 2.0 tag syntax (&lt;b 0x4142&gt;&lt;r 16&gt;&lt;rc 8&gt;&lt;rd 4&gt;&lt;t&gt;) and the legacy hex list; hex sequences must have an even number of digits and random junk above 1280 bytes warns about fragmentation. “Generate” fills every field with fresh random values — every user must download their config again afterwards.</p>
+      <p class="muted small">Values outside the recommended bands save with a warning. S1&ndash;S4 and H1&ndash;H4 must match on both ends; H1&ndash;H4 overlaps are refused. &ldquo;Generate&rdquo; fills all fields with valid random values.</p>
     </fieldset>
     <label class="check break-confirm"><input type="checkbox" name="confirm_client_break" value="on">
-      I understand: changing <b>S1–S4</b>, <b>H1–H4</b>, <b>HeaderProtectionKey</b> or <b>RandomTrailers</b> (or enabling AmneziaWG) disconnects every user of this interface until they re-import their config.</label>
+      <span>I understand: changing <b>S1&ndash;S4</b>, <b>H1&ndash;H4</b>, <b>HeaderProtectionKey</b> or <b>RandomTrailers</b> (or enabling AmneziaWG) disconnects every user of this interface until they re-import their config.</span></label>
     {{if eq .IsAWG 1}}
     <fieldset class="adv">
       <legend>AmneziaWG 3.x parameters (third line)</legend>
       {{if $root.AWG3Capable}}
-      <p class="muted small">Toolchain: <b>{{$root.AWG3Toolchain}}</b> — third-line parameters are applied to the kernel. <b>HeaderProtectionKey</b> and <b>RandomTrailers</b> must exist on BOTH ends: enabling them cuts off every client without 3.1 support (amneziawg-windows-client 3.1.0+, Amnezia VPN 5.0.1.5+) until their config is re-imported. The timers (RekeyAfterTime, RekeyTimeout, RejectAfterTime, KeepaliveTimeout, MaxHandshakeAttempts) and DisableCookies act on this side only. Range format: <code>lo-hi</code> or a single number.</p>
+      <p class="muted small">Third-line parameters are applied to the kernel. <b>HeaderProtectionKey</b> and <b>RandomTrailers</b> must match on both ends &mdash; enabling them cuts off clients without AWG 3.1 support until their config is re-imported.</p>
       {{else}}
-      <p class="muted small"><b>Note:</b> the toolchain ({{$root.AWG3Toolchain}}) does not support AWG 3.x parameters. Values are stored but NOT applied to the kernel — upgrade the awg tools to 3.x first (this image ships them: check the Dockerfile).</p>
+      <p class="muted small">The toolchain ({{$root.AWG3Toolchain}}) does not support AWG 3.x &mdash; values are stored but NOT applied. Upgrade the awg tools first.</p>
       {{end}}
       <div class="grid3">
         <label>HeaderProtectionKey<input name="hpk" value="{{.Hpk}}" class="input mono" placeholder="awg genkey output"></label>
@@ -132,7 +132,7 @@
       <input type="hidden" name="back" value="/settings">
       <button class="btn warn">Restart interface</button>
     </form>
-    <p class="muted small restart-note">Briefly disconnects every user of this interface: it fully brings the device down and up again, so changes to Address, MTU and the Up/Down hooks take effect (“syncconf” cannot change those). Always save first — restart applies what is stored in the database.</p>
+    <p class="muted small restart-note">Fully brings the device down and up so Address, MTU and Up/Down hooks take effect. Save first &mdash; restart applies the stored values.</p>
   </div>
 </section>
 {{end}}
@@ -144,7 +144,7 @@
     <a class="btn" href="/settings/backup.db">Download database backup</a>
   </div>
   {{if .SyncErr}}<div class="flash err mono small">{{.SyncErr}}</div>{{end}}
-  <p class="muted small">“Apply” regenerates every interface config file and syncs the kernel state without restarting interfaces (connected users are not interrupted).</p>
+  <p class="muted small">Regenerates every config and syncs the kernel without restarting interfaces (users stay connected).</p>
 </section>
 
 <section class="card">
@@ -162,7 +162,6 @@
 
 <section class="card">
   <div class="card-head"><h2>Add interface</h2></div>
-  <p class="muted small">Useful for a parallel test interface (e.g. <code>wg1</code>) before switching production traffic.</p>
   <form method="post" action="/interfaces/create" class="grid-form">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="grid4">
@@ -172,7 +171,6 @@
       <label>IPv4 pool CIDR<input name="ipv4_cidr" required class="input" placeholder="10.8.2.0/24"></label>
     </div>
     <label class="check"><input type="checkbox" name="is_awg"> AmneziaWG</label>
-    <p class="muted small">New AmneziaWG interfaces start with a fresh AmneziaWG 3.1 profile (random junk/padding parameters, H1–H4 = 1–4, HeaderProtectionKey, ContentPaddingAddition 32–128). Interfaces imported from an older panel keep their existing parameters so old clients keep connecting.</p>
     <div class="row-end"><button class="btn primary" type="submit">Create interface</button></div>
   </form>
 </section>

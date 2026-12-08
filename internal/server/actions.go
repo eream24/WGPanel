@@ -124,7 +124,18 @@ func formDateToRFC3339(v string) (string, error) {
 
 func (s *Server) handlePeerCreate(w http.ResponseWriter, r *http.Request) {
 	common := s.common(r, "Dashboard")
-	ifc, err := s.Store.GetInterface(common.CurID)
+	// Target interface: the create form carries the CURRENT interface tab as
+	// a hidden "ifc" field. Before that field existed the handler always fell
+	// back to the FIRST interface (wg0), so a second interface (wg1) could
+	// never receive users from the dashboard. The fallback still covers old
+	// bookmarks and API-style posts without the field.
+	curID := common.CurID
+	if v := strings.TrimSpace(r.FormValue("ifc")); v != "" {
+		if id, perr := strconv.ParseInt(v, 10, 64); perr == nil && id > 0 {
+			curID = id
+		}
+	}
+	ifc, err := s.Store.GetInterface(curID)
 	if err != nil || ifc == nil {
 		http.Error(w, "no interface", http.StatusBadRequest)
 		return

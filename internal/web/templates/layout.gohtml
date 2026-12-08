@@ -15,7 +15,7 @@
   <aside class="sidebar">
     <a class="brand" href="/">
       <span class="logo-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5z"/></svg></span>
-      <span class="brand-name"><b>WGPanel</b><span>AMNEZIA · WG</span></span>
+      <span class="brand-name"><b>WGPanel</b></span>
     </a>
     <nav class="nav">
       <a class="navlink{{if eq .Title "Dashboard"}} active{{end}}" href="/">
@@ -55,7 +55,7 @@
     {{if .FlashWarn}}<div class="flash warn">{{.FlashWarn}}</div>{{end}}
     {{if .FlashErr}}<div class="flash err">{{.FlashErr}}</div>{{end}}
     {{template "content" .}}
-    <footer class="footer">WGPanel — persistent WireGuard / AmneziaWG user management</footer>
+    <footer class="footer">WGPanel</footer>
   </main>
 </div>
 {{else}}

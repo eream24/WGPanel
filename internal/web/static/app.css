@@ -18,8 +18,11 @@
   --amber: #8A5800;
   --amber-soft: #FBF2DC;
   --track: #EDEFF5;
-  --rx: #4E52CC;
-  --tx: #7F84E0;
+  /* chart bars: download = indigo, upload = orange — deliberately opposite
+     hues (the old pair was two near-identical indigos). Blue/orange is the
+     classic colorblind-safe pair; both keep >= 3:1 against the card. */
+  --rx: #D97706;
+  --tx: #4E52CC;
   /* primary-button gradient: stops are dark enough for white text (>= 4.5:1) */
   --btn-a: #4E52CC;
   --btn-b: #7B57E8;
@@ -50,16 +53,16 @@ html.dark {
   --amber: #FFC53D;
   --amber-soft: #33290F;
   --track: #20242F;
-  --rx: #7F83F2;
-  --tx: #4A4E77;
+  --rx: #FFA940;
+  --tx: #8C90F5;
   --shadow: 0 1px 2px rgba(0, 0, 0, .4);
   --shadow-pop: 0 18px 50px rgba(0, 0, 0, .55);
   --conf-bg: #101218;
   --conf-text: #E7E9F2;
 }
 * { box-sizing: border-box; }
-/* the JS shows/hides #clock-warn via the hidden attribute; without this the
-   .flash display:flex rule won and an EMPTY yellow bar sat on every page */
+/* the hidden attribute must always win over display rules (.flash sets
+   display:flex and would otherwise show an EMPTY bar) */
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -101,7 +104,6 @@ h2 { font-size: 15.5px; }
 }
 .logo-badge svg { width: 20px; height: 20px; }
 .brand-name b { display: block; font-size: 16px; letter-spacing: -.3px; color: var(--text); }
-.brand-name span { display: block; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .4px; }
 .nav { display: flex; flex-direction: column; gap: 3px; }
 .nav-sep { margin: 16px 10px 7px; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--muted); text-transform: uppercase; }
 .navlink {
@@ -160,7 +162,6 @@ html.dark .icon-moon { display: none; }
   .logo-badge { width: 30px; height: 30px; border-radius: 9px; box-shadow: none; }
   .logo-badge svg { width: 16px; height: 16px; }
   .brand-name b { font-size: 14.5px; }
-  .brand-name span { display: none; }
   .nav { flex-direction: row; flex-wrap: wrap; gap: 4px 2px; }
   .navlink { padding: 10px 12px; border-radius: 10px; font-size: 13px; }
   .navlink svg { width: 15px; height: 15px; }
@@ -307,11 +308,15 @@ td.actions { white-space: nowrap; }
 td.actions form { display: inline; margin-left: 6px; }
 td .muted { font-weight: 500; }
 
-/* ---------- status dots ---------- */
+/* ---------- status dots ----------
+   green = online (handshake within the online threshold, default 180 s)
+   gray  = offline: no handshake within the threshold — either stale (had
+           one before) or never handshaked at all. The old amber "idle"
+           dot stayed forever and looked like a live-but-idle user.
+   red   = disabled by the operator */
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
 .dot.online { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
-.dot.idle { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
-.dot.never { background: var(--muted); }
+.dot.offline, .dot.never { background: var(--muted); }
 .dot.disabled { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
 
 /* ---------- badges ---------- */
@@ -325,6 +330,13 @@ td .muted { font-weight: 500; }
 .badge.tcwarn { color: var(--red); background: var(--red-soft); margin-left: 6px; }
 label.psk-check { align-items: flex-start; line-height: 1.45; }
 label.psk-check input { margin-top: 3px; }
+/* long checkbox texts wrap UNDER the checkbox instead of pushing the row
+   wider than the card: the whole text is one <span> (a single flex item
+   that can shrink), it may break anywhere (tokens like HeaderProtectionKey),
+   and the checkbox aligns to the first line */
+label.psk-check span, label.break-confirm span { min-width: 0; overflow-wrap: anywhere; }
+label.break-confirm { align-items: flex-start; line-height: 1.45; }
+label.break-confirm input { margin-top: 3px; }
 
 /* ---------- quota bar ---------- */
 /* quota bar: SVG rect driven by the width ATTRIBUTE (CSP blocks style="" */

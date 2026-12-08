@@ -46,7 +46,8 @@
     // minutes off (VM drift, wrong clock), which used to render a 20-second
     // handshake as "9m ago" while the server-side green dot was correct.
     // The page embeds data-server-now and every /api/stats response carries
-    // "now", so the offset is learned from the server and re-applied.
+    // "now", so the offset is learned from the server and re-applied —
+    // silently, without nagging the user about their device clock.
     var serverOffset = 0;
     function nowSec() { return Math.floor(Date.now() / 1000) + serverOffset; }
     function fmtAge(d) {
@@ -64,19 +65,6 @@
       if (!sec || !isFinite(sec)) return;
       var prev = serverOffset;
       serverOffset = sec - Math.floor(Date.now() / 1000);
-      var warn = document.getElementById("clock-warn");
-      if (warn) {
-        var diff = Math.abs(serverOffset);
-        if (diff > 60) {
-          var mins = Math.round(diff / 60);
-          warn.textContent = "Your browser clock differs from the server by about " +
-            mins + " minute" + (mins === 1 ? "" : "s") +
-            " — times are shown in server time. Set your device clock automatically.";
-          warn.hidden = false;
-        } else {
-          warn.hidden = true;
-        }
-      }
       if (Math.abs(serverOffset - prev) >= 1) refreshAges();
     }
 
@@ -256,7 +244,10 @@
         if (!p) return;
 
         var dot = tr.querySelector("[data-cell='dot']");
-        var cls = p.online ? "online" : (p.enabled ? (p.last_handshake > 0 ? "idle" : "never") : "disabled");
+        // online (fresh handshake) = green; enabled but no fresh handshake
+        // = gray "offline" (never or stale — no persistent amber dot);
+        // disabled = red.
+        var cls = p.online ? "online" : (p.enabled ? "offline" : "disabled");
         if (dot) dot.className = "dot " + cls;
 
         var sp = tr.querySelector("[data-cell='speed']");

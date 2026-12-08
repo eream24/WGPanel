@@ -18,6 +18,18 @@ import (
 
 const liveTTL = 3 * time.Second
 
+// liveStaleAfter bounds how long the last SUCCESSFUL dump may keep being
+// served while new dumps fail. The previous version re-cached the old
+// snapshot with a FRESH timestamp on every failed dump, so during a
+// fork/exec failure the dashboard kept presenting HOURS-old handshake data
+// as live — a peer that was connected right now stayed on its stale
+// "orange/idle" dot. Now: within the window the cached snapshot is served
+// (slightly old data beats blank data); past the window the caller falls
+// back to the database values and the panel stops claiming freshness it
+// does not have. The moment dumps work again, fresh data flows within one
+// liveTTL.
+const liveStaleAfter = 90 * time.Second
+
 type liveSnapshot struct {
 	ts   time.Time
 	data map[string]map[string]wg.PeerDump // device -> public key -> dump
@@ -30,10 +42,14 @@ type liveSnapshot struct {
 func (s *Server) liveDumps() map[string]map[string]wg.PeerDump {
 	s.liveMu.Lock()
 	defer s.liveMu.Unlock()
-	if s.live != nil && time.Since(s.live.ts) < liveTTL {
+	now := time.Now()
+	if s.live != nil && now.Sub(s.live.ts) < liveTTL {
 		return s.live.data
 	}
 	prev := s.live
+	if s.liveGood == nil {
+		s.liveGood = map[string]time.Time{}
+	}
 	out := map[string]map[string]wg.PeerDump{}
 	if ifcs, err := s.Store.ListInterfaces(); err == nil {
 		for i := range ifcs {
@@ -43,16 +59,19 @@ func (s *Server) liveDumps() map[string]map[string]wg.PeerDump {
 			}
 			_, dumps, err := s.Runner.ShowDump(ifc.Device)
 			if err != nil {
-				// Keep the previous snapshot of THIS device instead of
-				// dropping it: slightly old data is better than a blank
-				// table, and the next TTL expiry retries the dump.
+				// Serve the previous snapshot of THIS device — but only
+				// while the last SUCCESSFUL dump is recent. An aged-out
+				// snapshot is dropped so callers fall back to the
+				// database values instead of showing hours-old state
+				// as if it were live.
 				if prev != nil {
-					if old, ok := prev.data[ifc.Device]; ok {
+					if old, ok := prev.data[ifc.Device]; ok && now.Sub(s.liveGood[ifc.Device]) < liveStaleAfter {
 						out[ifc.Device] = old
 					}
 				}
 				continue
 			}
+			s.liveGood[ifc.Device] = now
 			m := make(map[string]wg.PeerDump, len(dumps))
 			for _, d := range dumps {
 				m[d.PublicKey] = d
@@ -60,7 +79,7 @@ func (s *Server) liveDumps() map[string]map[string]wg.PeerDump {
 			out[ifc.Device] = m
 		}
 	}
-	s.live = &liveSnapshot{ts: time.Now(), data: out}
+	s.live = &liveSnapshot{ts: now, data: out}
 	return out
 }
 

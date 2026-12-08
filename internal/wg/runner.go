@@ -1,8 +1,11 @@
 package wg
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -10,7 +13,87 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"wgpanel/internal/proc"
 )
+
+// packageLogger receives the rare fork/exec diagnostics (set by cmd/wgpanel
+// with the panel's own logger so everything lands in `docker logs`).
+var packageLogger Logger = discardLogger{}
+
+// SetLogger installs the logger used for fork/exec EAGAIN diagnostics.
+func SetLogger(l Logger) {
+	if l == nil {
+		packageLogger = discardLogger{}
+		return
+	}
+	packageLogger = l
+}
+
+type discardLogger struct{}
+
+func (discardLogger) Printf(string, ...any) {}
+
+// ---- child process execution ----
+//
+// Every external command runs through runCmd, which provides the two
+// guarantees the "fork/exec /usr/bin/awg-quick: resource temporarily
+// unavailable" incident class needs:
+//
+//  1. Each attempt starts the child via proc.StartWait, so the PID-1 zombie
+//     reaper can prove the child is being collected by us and never races
+//     with os/exec for its exit status.
+//  2. A fork/exec EAGAIN (a MOMENTARY task-limit hit — the child never
+//     started) is retried with a short backoff instead of failing the whole
+//     apply/poll cycle. A command that RAN and exited non-zero is never
+//     retried — retrying real command failures would repeat real mistakes.
+
+var execBackoff = []time.Duration{150 * time.Millisecond, 350 * time.Millisecond, 750 * time.Millisecond}
+
+// startWaitFn is the start/wait hook runCmd uses; tests replace it to
+// simulate fork/exec EAGAIN without real resource exhaustion.
+var startWaitFn = proc.StartWait
+
+var eagainDiagOnce sync.Once
+
+type timeoutError struct{ timeout time.Duration }
+
+func (e *timeoutError) Error() string { return "timed out after " + e.timeout.String() }
+
+func isTimeout(err error) bool {
+	var te *timeoutError
+	return errors.As(err, &te)
+}
+
+// runCmd executes name with args under timeout, writing stdout to stdoutW and
+// stderr to stderrW (nil = discard). Every attempt builds a fresh command.
+// Returns a *timeoutError when the deadline killed the child.
+func runCmd(timeout time.Duration, stdoutW, stderrW io.Writer, name string, args ...string) error {
+	for attempt := 0; ; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		cmd := exec.CommandContext(ctx, name, args...)
+		if stdoutW != nil {
+			cmd.Stdout = stdoutW
+		}
+		if stderrW != nil {
+			cmd.Stderr = stderrW
+		}
+		err := startWaitFn(cmd)
+		cancel()
+		if !proc.IsForkEAGAIN(err) || attempt >= len(execBackoff) {
+			if proc.IsForkEAGAIN(err) {
+				eagainDiagOnce.Do(func() {
+					packageLogger.Printf("fork/exec still failing after %d retries (%v) — the panel cannot create child processes right now. Environment: %s. If this repeats, raise the container task limit (docker run --pids-limit) or check the host ulimit -u / LXC pids.max",
+						attempt, err, proc.DiagnoseFork())
+				})
+			}
+			return err
+		}
+		packageLogger.Printf("fork/exec %s failed with EAGAIN (attempt %d/%d) — transient task-limit hit, retrying: %v",
+			name, attempt+1, len(execBackoff)+1, err)
+		time.Sleep(execBackoff[attempt])
+	}
+}
 
 // Logger is the minimal logging interface used by the wg package.
 type Logger interface {
@@ -88,10 +171,9 @@ func (r *Runner) AWG3Support() (ok bool, version string) {
 		case !r.AWG:
 			r.awg3OK, r.awg3Version = false, "wg (plain WireGuard)"
 		default:
-			ctx, cancel := context.WithTimeout(context.Background(), toShort)
-			defer cancel()
-			out, err := exec.CommandContext(ctx, "awg", "--version").Output()
-			v := strings.TrimSpace(string(out))
+			var out bytes.Buffer
+			err := runCmd(toShort, &out, nil, "awg", "--version")
+			v := strings.TrimSpace(out.String())
 			if err != nil {
 				r.awg3OK, r.awg3Version = false, "unknown ("+v+")"
 				break
@@ -132,42 +214,73 @@ func (r *Runner) ShowDump(device string) (*InterfaceDump, []PeerDump, error) {
 	if r.Mock {
 		return r.mockDump(device)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toShort)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, r.wgBin(), "show", device, "dump").Output()
+	var out bytes.Buffer
+	err := runCmd(toShort, &out, nil, r.wgBin(), "show", device, "dump")
 	if err != nil {
+		if isTimeout(err) {
+			return nil, nil, fmt.Errorf("%s show %s dump failed: timed out after %s", r.wgBin(), device, toShort)
+		}
 		return nil, nil, fmt.Errorf("%s show %s dump failed: %w", r.wgBin(), device, err)
 	}
-	return ParseDump(string(out))
+	return ParseDump(out.String())
 }
 
 // DeviceExists reports whether the network device is present.
-func (r *Runner) DeviceExists(device string) bool {
+//
+// The error is load-bearing: "the ip command could not even be started" MUST
+// NOT be read as "the device is gone". The bool-only version the panel used
+// before v1.4.1 did exactly that — during a fork/exec EAGAIN burst every
+// reconcile concluded the interface was missing and tried to re-create it
+// (awg-quick up) on top of the already-broken environment, producing the
+// misleading "quick up wg0: ... resource temporarily unavailable" banner.
+// A non-zero exit means the command RAN and the device is simply absent.
+func (r *Runner) DeviceExists(device string) (bool, error) {
 	if r.Mock {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		d := r.mockDev[device]
-		return d != nil && d.exists
+		return d != nil && d.exists, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toShort)
-	defer cancel()
-	return exec.CommandContext(ctx, "ip", "link", "show", device).Run() == nil
+	err := runCmd(toShort, nil, nil, "ip", "link", "show", device)
+	if err == nil {
+		return true, nil
+	}
+	var ee *exec.ExitError
+	switch {
+	case isTimeout(err):
+		return false, fmt.Errorf("ip link show %s: %w", device, err)
+	case errors.As(err, &ee):
+		return false, nil // ran fine; the device is absent
+	default:
+		return false, fmt.Errorf("ip link show %s: %w", device, err)
+	}
 }
 
 // IsWGDevice reports whether the device speaks the WireGuard protocol
 // (plain wg or AmneziaWG). Ordinary NICs (e.g. the container's eth0) answer
 // with "Protocol not supported" — exactly what syncconf would hit — so this
 // check turns a cryptic kernel error into a clear configuration hint.
-func (r *Runner) IsWGDevice(device string) bool {
+// See DeviceExists for why the error return matters.
+func (r *Runner) IsWGDevice(device string) (bool, error) {
 	if r.Mock {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		d := r.mockDev[device]
-		return d != nil && d.exists
+		return d != nil && d.exists, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toShort)
-	defer cancel()
-	return exec.CommandContext(ctx, r.wgBin(), "show", device, "public-key").Run() == nil
+	err := runCmd(toShort, nil, nil, r.wgBin(), "show", device, "public-key")
+	if err == nil {
+		return true, nil
+	}
+	var ee *exec.ExitError
+	switch {
+	case isTimeout(err):
+		return false, fmt.Errorf("%s show %s public-key: %w", r.wgBin(), device, err)
+	case errors.As(err, &ee):
+		return false, nil // ran fine; not a WireGuard/AmneziaWG device
+	default:
+		return false, fmt.Errorf("%s show %s public-key: %w", r.wgBin(), device, err)
+	}
 }
 
 // QuickUp brings the interface up via wg-quick/awg-quick (executes hooks).
@@ -370,25 +483,21 @@ func tcFqHandle(seq int) string { return fmt.Sprintf("%x:", 0x8000+seq) }
 // tcQdiscShow returns `tc qdisc show dev X` output; on any failure it
 // returns "", which callers treat as "unknown tree — do not modify".
 func tcQdiscShow(device string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), toShort)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "tc", "qdisc", "show", "dev", device).Output()
-	if err != nil {
+	var out bytes.Buffer
+	if err := runCmd(toShort, &out, nil, "tc", "qdisc", "show", "dev", device); err != nil {
 		return ""
 	}
-	return string(out)
+	return out.String()
 }
 
 // tcClassShow returns `tc class show dev X` output (same failure contract
 // as tcQdiscShow).
 func tcClassShow(device string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), toShort)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "tc", "class", "show", "dev", device).Output()
-	if err != nil {
+	var out bytes.Buffer
+	if err := runCmd(toShort, &out, nil, "tc", "class", "show", "dev", device); err != nil {
 		return ""
 	}
-	return string(out)
+	return out.String()
 }
 
 // htbDefaultOurs matches the panel's own root HTB signature. The catch-all
@@ -577,15 +686,13 @@ func WriteTempConf(content string) (path string, cleanup func(), err error) {
 }
 
 func run(timeout time.Duration, name string, args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
+	var combined bytes.Buffer
+	err := runCmd(timeout, &combined, &combined, name, args...)
 	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+		if isTimeout(err) {
 			return fmt.Errorf("%s %s: timed out after %s", name, strings.Join(args, " "), timeout)
 		}
-		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(combined.String()))
 	}
 	return nil
 }
@@ -620,6 +727,16 @@ func (r *Runner) mockDump(device string) (*InterfaceDump, []PeerDump, error) {
 		})
 	}
 	return &InterfaceDump{PrivateKey: "mock", PublicKey: "mock", ListenPort: 51820}, peers, nil
+}
+
+// MockRemoveDevice drops the fake device again so that ShowDump fails for it
+// (test helper: drives the dump-failure code paths in live.go/poller).
+func (r *Runner) MockRemoveDevice(device string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if d := r.mockDev[device]; d != nil {
+		d.exists = false
+	}
 }
 
 // MockSeedPeer registers a peer in the fake device state (tests/demo).

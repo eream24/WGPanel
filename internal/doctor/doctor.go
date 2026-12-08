@@ -277,13 +277,24 @@ func Run(opts Options) int {
 					continue
 				}
 				r := wg.NewRunner(opts.DataDir, isAWG, false)
-				if !r.DeviceExists(ifc.Device) {
+				exists, derr := r.DeviceExists(ifc.Device)
+				if derr != nil {
+					fail(fmt.Sprintf("cannot check whether device %s exists: %v", ifc.Device, derr),
+						"the panel could not even start 'ip link show' — check the environment (task limits, ulimit -u, cgroup pids.max) and retry")
+					continue
+				}
+				if !exists {
 					fail(fmt.Sprintf("device %s does NOT exist in the kernel — the tunnel is down, nothing can connect", ifc.Device),
 						"read the panel logs (docker logs wgpanel) for the BringUpAll error — typically 'Unknown device type' (missing kernel module) or a failed PostUp hook; press Apply to retry")
 					continue
 				}
 				pass(fmt.Sprintf("device %s exists in the kernel", ifc.Device))
-				if !r.IsWGDevice(ifc.Device) {
+				iswg, werr := r.IsWGDevice(ifc.Device)
+				if werr != nil {
+					fail(fmt.Sprintf("cannot probe %s: %v", ifc.Device, werr), "")
+					continue
+				}
+				if !iswg {
 					fail(fmt.Sprintf("device %s exists but is NOT a WireGuard/AmneziaWG device (wrong device name?)", ifc.Device),
 						"check the device name on the interface's Settings page")
 					continue

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"wgpanel/internal/store"
 	"wgpanel/internal/wg"
@@ -31,6 +32,67 @@ type Applier struct {
 	// restart the first reconcile re-syncs and re-populates it.
 	tcMu     sync.Mutex
 	tcStatus map[string]map[string]string
+
+	// pending tracks the interfaces whose last reconcile FAILED. The
+	// poller retries them (PendingRetry) until one succeeds, so a
+	// transient failure (fork/exec EAGAIN burst, brief ip/awg-quick
+	// hiccup, host module reload) can no longer leave the kernel out of
+	// sync until the admin happens to click something — the panel now
+	// converges on its own. In-memory only.
+	pendingMu sync.Mutex
+	pending   map[int64]bool
+	pendingAt map[int64]time.Time
+}
+
+// markPending records the outcome of a reconcile attempt: a failure parks
+// the interface for automatic retry, success clears it.
+func (a *Applier) markPending(ifcID int64, err error) {
+	a.pendingMu.Lock()
+	defer a.pendingMu.Unlock()
+	if a.pending == nil {
+		a.pending = map[int64]bool{}
+		a.pendingAt = map[int64]time.Time{}
+	}
+	if err == nil {
+		delete(a.pending, ifcID)
+		delete(a.pendingAt, ifcID)
+		return
+	}
+	a.pending[ifcID] = true
+	a.pendingAt[ifcID] = time.Now()
+}
+
+// PendingRetry returns the interfaces that still need a successful reconcile,
+// but at most one candidate per minEvery window: every returned interface
+// has its retry timestamp refreshed BEFORE the caller works on it, so a
+// slow or repeatedly failing retry can never be re-picked on every tick.
+func (a *Applier) PendingRetry(minEvery time.Duration) []*store.Interface {
+	a.pendingMu.Lock()
+	now := time.Now()
+	var ids []int64
+	for id := range a.pending {
+		if at, ok := a.pendingAt[id]; ok && now.Sub(at) < minEvery {
+			continue
+		}
+		a.pendingAt[id] = now
+		ids = append(ids, id)
+	}
+	a.pendingMu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
+	var out []*store.Interface
+	for _, id := range ids {
+		ifc, err := a.Store.GetInterface(id)
+		if err != nil || ifc == nil {
+			// interface was deleted meanwhile (GetInterface returns
+			// nil,nil for a missing row) — nothing to retry
+			a.markPending(id, nil)
+			continue
+		}
+		out = append(out, ifc)
+	}
+	return out
 }
 
 func toWGInterface(i *store.Interface, awg3Capable bool) wg.Interface {
@@ -149,10 +211,14 @@ func writeAtomic(path, content string, perm os.FileMode) error {
 }
 
 // ReconcileInterface regenerates <device>.conf and syncs the kernel.
+// A failure parks the interface in the pending set for the poller's
+// automatic retry (see markPending).
 func (a *Applier) ReconcileInterface(ifc *store.Interface) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.reconcile(ifc)
+	err := a.reconcile(ifc)
+	a.mu.Unlock()
+	a.markPending(ifc.ID, err)
+	return err
 }
 
 // reconcile is the unlocked body of ReconcileInterface (callers that already
@@ -182,7 +248,16 @@ func (a *Applier) reconcile(ifc *store.Interface) error {
 	// container possible.
 	a.syncQuickAlias(ifc, confPath)
 
-	if !a.Runner.DeviceExists(ifc.Device) {
+	exists, err := a.Runner.DeviceExists(ifc.Device)
+	if err != nil {
+		// Unknown kernel state — do NOT attempt a 'quick up' on top of
+		// it (that was the v1.4 cascade: exec failure read as "device
+		// missing" → quick up → second exec failure → misleading
+		// banner). The pending-retry reconciles once the environment
+		// recovers.
+		return fmt.Errorf("device %s: %w — kernel state unknown, no quick up attempted; the panel retries the sync automatically", ifc.Device, err)
+	}
+	if !exists {
 		if err := a.Runner.QuickUp(ifc.Device, confPath); err != nil {
 			return fmt.Errorf("%s up %s: %w", "quick", ifc.Device, err)
 		}
@@ -193,7 +268,11 @@ func (a *Applier) reconcile(ifc *store.Interface) error {
 	// The device is present but might not be a WireGuard/AmneziaWG device
 	// (e.g. the container's eth0 if the kernel device name is wrong).
 	// syncconf on such a device fails with "Protocol not supported".
-	if !a.Runner.IsWGDevice(ifc.Device) {
+	iswg, err := a.Runner.IsWGDevice(ifc.Device)
+	if err != nil {
+		return fmt.Errorf("probe device %s: %w", ifc.Device, err)
+	}
+	if !iswg {
 		return fmt.Errorf("device %s exists but is not a WireGuard/AmneziaWG interface — check the device name of this interface", ifc.Device)
 	}
 
@@ -294,7 +373,11 @@ func (a *Applier) DownInterface(ifc *store.Interface) error {
 // downInterfaceLocked is the body of DownInterface for callers that already
 // hold a.mu.
 func (a *Applier) downInterfaceLocked(ifc *store.Interface) error {
-	if a.Runner.DeviceExists(ifc.Device) {
+	exists, err := a.Runner.DeviceExists(ifc.Device)
+	if err != nil {
+		return fmt.Errorf("cannot bring %s down: %w", ifc.Device, err)
+	}
+	if exists {
 		confPath := filepath.Join(a.Runner.DataDir, ifc.Device+".conf")
 		if _, err := os.Stat(confPath); err != nil {
 			return fmt.Errorf("cannot bring %s down: %s is missing (the quick script needs the config file the device was brought up with)", ifc.Device, confPath)
@@ -311,8 +394,12 @@ func (a *Applier) downInterfaceLocked(ifc *store.Interface) error {
 // moment; that is the point of the button.
 func (a *Applier) RestartInterface(ifc *store.Interface) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.Runner.DeviceExists(ifc.Device) {
+	exists, err := a.Runner.DeviceExists(ifc.Device)
+	if err != nil {
+		a.mu.Unlock()
+		return fmt.Errorf("cannot restart %s: %w", ifc.Device, err)
+	}
+	if exists {
 		if err := a.downInterfaceLocked(ifc); err != nil {
 			// The quick script refused (most commonly: its config
 			// file is gone). Force-remove the device so the up can
@@ -320,11 +407,18 @@ func (a *Applier) RestartInterface(ifc *store.Interface) error {
 			// would fail with "already exists" forever.
 			a.warnf("quick down %s failed (%v) — removing the device directly", ifc.Device, err)
 			if derr := a.Runner.DeleteDevice(ifc.Device); derr != nil {
+				a.mu.Unlock()
 				return fmt.Errorf("down %s: %v (and %v)", ifc.Device, err, derr)
 			}
 		}
 	}
-	return a.reconcile(ifc)
+	err = a.reconcile(ifc)
+	a.mu.Unlock()
+	// A half-done restart (down ok, up failed) leaves the interface DOWN:
+	// park it for the poller's automatic retry so a transient failure
+	// cannot leave users without a tunnel until someone clicks again.
+	a.markPending(ifc.ID, err)
+	return err
 }
 
 // syncQuickAlias keeps the compatibility symlink that lets admins run
@@ -373,6 +467,7 @@ func (a *Applier) BringUpAll() (map[string]error, error) {
 		}
 		if err := a.reconcile(ifc); err != nil {
 			fails[ifc.Device] = err
+			a.markPending(ifc.ID, err)
 		}
 	}
 	return fails, nil

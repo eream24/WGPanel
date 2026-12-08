@@ -94,6 +94,43 @@ A dedicated UI review (Chromium 158 headless, 320–1920 px widths, light + dark
   status card shows a one-line "never" instead of a wrapping "never connected", and
   the header card now has the same bottom spacing as every other card.
 
+## What's new in v1.4.1 — config sync self-healing & PID-1 hygiene
+
+v1.4.0 changed ONLY the UI (the whole backend was byte-identical to v1.3.0, verified
+by diffing both release binaries). The "config apply failed ... fork/exec
+/usr/bin/awg-quick: resource temporarily unavailable" incident was an environment
+condition (the panel process momentarily unable to create child processes) that the
+panel's architecture turned into a PERMANENT outage. v1.4.1 makes the panel survive
+that class of failure instead of merely displaying it:
+
+- **fork/exec EAGAIN retry with backoff.** Every external command (`awg-quick`,
+  `ip`, `tc`, `awg show`, ...) is retried up to 4 times (150/350/750 ms) when the
+  fork itself failed with "resource temporarily unavailable" — a momentary task-limit
+  hit no longer fails the whole apply or poll cycle. A command that RAN and exited
+  non-zero is never retried.
+- **Self-healing config sync.** An interface whose apply failed is now parked and
+  retried by the poller (every minute, error-deduplicated in the log, recovery
+  logged) until the kernel is in sync again. Previously ONE failed apply left the
+  kernel out of sync until the admin happened to click something again — that is why
+  a new user could not connect and a disabled user was not removed.
+- **Honest live status.** While dumps fail, the last good snapshot is served for at
+  most 90 seconds; past that the panel falls back to database values instead of
+  presenting hours-old handshake data as live (the stuck-orange-dot bug). Fresh data
+  flows within 3 seconds of the dumps working again.
+- **No more "quick up" on unknown state.** If even `ip link show` cannot be started,
+  the panel no longer misreads that as "device missing" and tries to re-create the
+  interface on top of the broken environment — it reports the real problem and waits
+  for the retry.
+- **PID-1 zombie reaper.** The container runs the panel as PID 1 (no init/tini);
+  children that outlive their parent (the userspace amneziawg-go daemon awg-quick
+  leaves behind, stray PostUp processes) were never reaped and eroded the task
+  budget until EVERY fork/exec failed with EAGAIN. The reaper collects them. Panel
+  children started via os/exec are registered and never touched (no exit-status
+  stealing).
+- **Diagnostics.** The first persistent EAGAIN logs a one-line environment snapshot
+  (`threads=... rlimit_nproc=... cgroup_pids_max=... orphan_zombies_reaped=...`) so
+  `docker logs` shows whether the task limit is the real cause.
+
 ## Features
 
 

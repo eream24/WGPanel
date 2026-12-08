@@ -35,19 +35,25 @@ type Poller struct {
 
 	run       sync.Mutex // serializes tick(): loop vs FinalPoll must never overlap
 	lastPrune string
+
+	// lastPendingErr remembers the last reported apply-retry failure per
+	// device so a persistently failing interface logs ONE line per new
+	// error instead of one line per tick.
+	lastPendingErr map[string]string
 }
 
 // New creates a poller with the given interval.
 func New(st *store.Store, r *wg.Runner, ap *apply.Applier, interval time.Duration, log Logger) *Poller {
 	return &Poller{
-		Store:    st,
-		Runner:   r,
-		Apply:    ap,
-		Log:      log,
-		interval: interval,
-		lastTick: time.Now(),
-		stop:     make(chan struct{}),
-		done:     make(chan struct{}),
+		Store:          st,
+		Runner:         r,
+		Apply:          ap,
+		Log:            log,
+		interval:       interval,
+		lastTick:       time.Now(),
+		stop:           make(chan struct{}),
+		done:           make(chan struct{}),
+		lastPendingErr: map[string]string{},
 	}
 }
 
@@ -280,6 +286,41 @@ func (p *Poller) tick(now time.Time) {
 			if anyChanged {
 				_ = p.Apply.RecordSyncError(nil)
 			}
+		}
+	}
+
+	// self-healing: retry whatever failed to sync before (transient exec
+	// failures etc.). No-op when everything is in sync.
+	p.applyPending()
+}
+
+// pendingRetryEvery is how often a FAILED reconcile is retried by the
+// poller. One minute keeps the retry present but never hammering a broken
+// environment (a burst of awg-quick spawns on an already resource-starved
+// host is exactly what must not happen). Var so tests can shorten it.
+var pendingRetryEvery = time.Minute
+
+// applyPending retries interfaces whose last reconcile failed — the panel's
+// self-healing loop. A transient fork/exec EAGAIN burst, a hiccuping
+// awg-quick or a missing kernel module used to leave the kernel out of sync
+// until the admin happened to click something again; now the panel converges
+// on its own as soon as the environment recovers.
+func (p *Poller) applyPending() {
+	pending := p.Apply.PendingRetry(pendingRetryEvery)
+	for _, ifc := range pending {
+		err := p.Apply.ReconcileInterface(ifc)
+		if err == nil {
+			if last := p.lastPendingErr[ifc.Device]; last != "" {
+				p.Log.Printf("apply retry: %s recovered — kernel config is in sync again", ifc.Device)
+				delete(p.lastPendingErr, ifc.Device)
+			}
+			continue
+		}
+		msg := err.Error()
+		if p.lastPendingErr[ifc.Device] != msg {
+			p.Log.Printf("apply retry: %s failed: %v — will keep retrying every %s", ifc.Device, err, pendingRetryEvery)
+			_ = p.Apply.RecordSyncError(map[string]error{ifc.Device: err})
+			p.lastPendingErr[ifc.Device] = msg
 		}
 	}
 }

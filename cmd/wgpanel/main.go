@@ -29,7 +29,7 @@ import (
 	"wgpanel/internal/wg"
 )
 
-const version = "1.4.2"
+const version = "1.4.3"
 
 type stdLogger struct{ l *slog.Logger }
 

@@ -441,7 +441,7 @@ fieldset.adv legend { color: var(--muted); font-size: 12px; font-weight: 700; pa
   .btn { min-height: 44px; padding: 10px 16px; }
   .btn.sm { min-height: 44px; padding: 10px 14px; font-size: 13.5px; }
   .icon-btn { width: 44px; height: 44px; }
-  input[type="checkbox"] { width: 20px; height: 20px; }
+  input[type="checkbox"] { width: 24px; height: 24px; }
   label.check { min-height: 44px; padding: 6px 0; gap: 10px; }
   .peername { display: inline-block; padding: 11px 0; }
   .stat-value { font-size: 22px; }
@@ -452,4 +452,31 @@ fieldset.adv legend { color: var(--muted); font-size: 12px; font-weight: 700; pa
     box-shadow: 1px 0 0 var(--border);
   }
   table.peers thead th:first-child { z-index: 3; }
+}
+
+/* ---------- user page header: the public key (44 chars, no spaces) was wider than a 320-360px
+   phone and pushed the page 6-45px beyond the screen ---------- */
+.peer-head > div:first-child { min-width: 0; flex: 1 1 260px; }
+.peer-head .mono { overflow-wrap: anywhere; word-break: break-all; }
+
+/* ---------- touch targets by POINTER type, not by width: iPads and phones in landscape (> 700px)
+   still had 30px buttons ---------- */
+@media (pointer: coarse) and (min-width: 701px) {
+  .btn { min-height: 44px; padding: 10px 16px; }
+  .btn.sm { min-height: 44px; padding: 10px 14px; font-size: 13.5px; }
+  .icon-btn { width: 44px; height: 44px; }
+  input[type="checkbox"] { width: 24px; height: 24px; }
+  label.check { min-height: 44px; padding: 6px 0; gap: 10px; }
+  .peername { display: inline-block; padding: 11px 0; }
+}
+
+/* ---------- add-user dialog: visible Close/Cancel, dimmed backdrop, pinned action bar ---------- */
+.pop-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.pop-head h3 { margin: 0; font-size: 16px; }
+.pop .row-end { display: flex; gap: 10px; justify-content: flex-end; }
+@media (max-width: 960px) {
+  .pop-head { position: sticky; top: 0; z-index: 1; background: var(--card); padding: 4px 0 8px; }
+  .pop .row-end { position: sticky; bottom: 0; z-index: 1; background: var(--card); padding: 10px 0 2px; border-top: 1px solid var(--border); }
+  .dropdown[open]::before { content: ""; position: fixed; inset: 0; z-index: 99; background: rgba(8, 10, 20, .5); }
+  html.modal-open { overflow: hidden; }
 }

@@ -45,6 +45,18 @@ type Logger interface {
 
 var inFlight sync.Map // pid -> struct{}
 
+// spawnMu orders process CREATION against the reaper's scan.
+//
+// Registering a PID only after cmd.Start() returned left a window — the whole
+// fork+exec, plus any scheduling delay — in which a very short command
+// (`ip link show`, `awg show dump`) could already be a zombie child of the panel
+// that the reaper saw as "unregistered" and collected, so the command's own
+// Wait() failed with "waitid: no child processes". Measured: 0.3% of commands
+// with one worker, 6% with four. Start() now holds the read lock from before the
+// fork until the PID is registered, and the reaper holds the write lock for its
+// whole scan+reap, so it can never observe a child that is mid-creation.
+var spawnMu sync.RWMutex
+
 func register(pid int)   { inFlight.Store(pid, struct{}{}) }
 func unregister(pid int) { inFlight.Delete(pid) }
 
@@ -55,6 +67,8 @@ func isRegistered(pid int) bool {
 
 // Start starts cmd and marks its PID as in-flight. Always pair with Wait.
 func Start(cmd *exec.Cmd) error {
+	spawnMu.RLock()
+	defer spawnMu.RUnlock()
 	if err := cmd.Start(); err != nil {
 		return err
 	}

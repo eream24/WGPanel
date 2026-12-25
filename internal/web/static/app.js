@@ -146,18 +146,66 @@
       }
     });
 
-    // ---- dropdown popovers (add user): close on outside click / Escape ----
+    // ---- add-user dialog: Close / Cancel button, backdrop, outside click and Escape all close it ----
+    function closeDropdown(d, returnFocus) {
+      d.removeAttribute("open");
+      if (returnFocus) {
+        var s = d.querySelector("summary");
+        if (s) s.focus();
+      }
+    }
     document.addEventListener("click", function (e) {
       var open = document.querySelector("details.dropdown[open]");
-      if (open && !open.contains(e.target)) open.removeAttribute("open");
+      if (!open) return;
+      var btn = e.target.closest ? e.target.closest(".pop-close") : null;
+      if (btn && open.contains(btn)) {
+        closeDropdown(open, true);
+        return;
+      }
+      // a click on the <details> element itself is the dimmed backdrop (its ::before)
+      if (!open.contains(e.target) || e.target === open) closeDropdown(open, false);
     });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
         document.querySelectorAll("details.dropdown[open]").forEach(function (d) {
-          d.removeAttribute("open");
+          closeDropdown(d, true);
         });
       }
     });
+    // while the full-screen dialog is open the page behind it must not scroll;
+    // on mouse devices put the cursor in the first field (not on touch: it pops the keyboard)
+    var modalMql = window.matchMedia("(max-width: 960px)");
+    function syncModalState(d) {
+      var modal = modalMql.matches;
+      document.documentElement.classList.toggle("modal-open", d.open && modal);
+      var pop = d.querySelector(".pop");
+      if (pop) pop.setAttribute("aria-modal", modal ? "true" : "false"); // a popover on desktop is not modal
+      if (d.open && !window.matchMedia("(pointer: coarse)").matches) {
+        var f = d.querySelector("input[name=name]");
+        if (f) f.focus();
+      }
+    }
+    document.addEventListener("toggle", function (e) {
+      var d = e.target;
+      if (!d.matches || !d.matches("details.dropdown")) return;
+      syncModalState(d);
+    }, true);
+    // a window resized ACROSS the 960px line while the dialog is open must
+    // update the scroll lock (narrow→wide would otherwise leave html.modal-open
+    // set forever and the page behind the popover could never scroll again)
+    if (modalMql.addEventListener) {
+      modalMql.addEventListener("change", function () {
+        var open = document.querySelector("details.dropdown[open]");
+        if (open) syncModalState(open);
+        else document.documentElement.classList.remove("modal-open");
+      });
+    } else if (modalMql.addListener) {
+      modalMql.addListener(function () {
+        var open = document.querySelector("details.dropdown[open]");
+        if (open) syncModalState(open);
+        else document.documentElement.classList.remove("modal-open");
+      });
+    }
 
     // ---- copy client config ----
     var copyBtn = document.getElementById("copy-config");

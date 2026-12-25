@@ -7,6 +7,7 @@ package poller
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"wgpanel/internal/apply"
@@ -35,6 +36,7 @@ type Poller struct {
 
 	run       sync.Mutex // serializes tick(): loop vs FinalPoll must never overlap
 	lastPrune string
+	noHeal    atomic.Bool // set for the shutdown poll: never bring interfaces up while stopping
 
 	// lastPendingErr remembers the last reported apply-retry failure per
 	// device so a persistently failing interface logs ONE line per new
@@ -72,6 +74,7 @@ func (p *Poller) Start() {
 // FinalPoll runs one last collection (used on graceful shutdown to capture
 // the traffic of the final interval before the container stops).
 func (p *Poller) FinalPoll() {
+	p.noHeal.Store(true) // shutting down: do not start bringing interfaces up
 	p.tick(time.Now())
 }
 
@@ -146,6 +149,7 @@ func (p *Poller) tick(now time.Time) {
 		_, dumps, err := p.Runner.ShowDump(ifc.Device)
 		if err != nil {
 			p.Log.Printf("poller: dump %s: %v", ifc.Device, err)
+			p.restoreVanishedDevice(ifc)
 			continue
 		}
 		byPub := make(map[string]wg.PeerDump, len(dumps))
@@ -397,4 +401,28 @@ func (p *Poller) maybePrune(now time.Time) {
 	if n > 0 {
 		p.Store.InsertEvent("stats.prune", 0, fmt.Sprintf("removed %d daily rows older than %s", n, cutoff))
 	}
+}
+
+// restoreVanishedDevice handles an ENABLED interface whose kernel device is gone
+// while the panel is running (the userspace amneziawg-go daemon was OOM-killed,
+// someone ran `ip link del`, the module was reloaded). Before this, only a FAILED
+// apply was retried automatically; a device that disappeared AFTER a successful
+// apply stayed down — all users disconnected — until an admin pressed Apply, while
+// the poller kept logging "dump failed" every few seconds.
+//
+// The interface is queued with Apply.RequestReconcile, which reuses the existing
+// pending/retry machinery (first attempt on this tick, then once a minute while it
+// keeps failing, with the failure shown on the dashboard). Only a CONFIRMED absence
+// (`ip link show` says no such device) triggers it, never a mere dump error, and
+// never during the shutdown poll.
+func (p *Poller) restoreVanishedDevice(ifc *store.Interface) {
+	if p.Apply == nil || ifc.Enabled != 1 || p.noHeal.Load() {
+		return
+	}
+	exists, err := p.Runner.DeviceExists(ifc.Device)
+	if err != nil || exists {
+		return // state unknown, or the device is there and only the dump failed
+	}
+	p.Log.Printf("poller: interface %s (enabled) has no kernel device — queueing a reconcile to bring it back", ifc.Device)
+	p.Apply.RequestReconcile(ifc.ID)
 }

@@ -28,7 +28,8 @@
       <input id="search" type="search" placeholder="Filter…" class="input" autocomplete="off">
       <details class="dropdown" id="add-peer-dd">
         <summary class="btn primary">+ Add user</summary>
-        <div class="pop card">
+        <div class="pop card" role="dialog" aria-modal="true" aria-labelledby="add-peer-title">
+          <div class="pop-head"><h3 id="add-peer-title">Add user</h3><button type="button" class="icon-btn pop-close" aria-label="Close">×</button></div>
           <form method="post" action="/peers/create" class="grid-form">
             <input type="hidden" name="csrf" value="{{.CSRF}}">
             <input type="hidden" name="ifc" value="{{.CurID}}">
@@ -75,7 +76,7 @@
               <p class="muted small">Client-side AWG 3.1+ options (a number or a range like 60-120); written only into this user's config. Leave empty for old clients.</p>
             </fieldset>
             {{end}}
-            <div class="row-end"><button class="btn primary" type="submit">Create user</button></div>
+            <div class="row-end"><button class="btn pop-close" type="button">Cancel</button><button class="btn primary" type="submit">Create user</button></div>
           </form>
         </div>
       </details>

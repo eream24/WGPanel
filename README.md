@@ -125,11 +125,53 @@ that class of failure instead of merely displaying it:
   children that outlive their parent (the userspace amneziawg-go daemon awg-quick
   leaves behind, stray PostUp processes) were never reaped and eroded the task
   budget until EVERY fork/exec failed with EAGAIN. The reaper collects them. Panel
-  children started via os/exec are registered and never touched (no exit-status
-  stealing).
+  children started via os/exec are registered, and process creation and the reaper's
+  /proc scan are mutually exclusive (a spawn lock, v1.4.3): the reaper can never see a
+  child that is still being started. (v1.4.1/v1.4.2 registered the PID only after
+  `Start()` returned, so 0.3–6% of very short commands lost their exit status to the
+  reaper and failed with `waitid: no child processes`.)
 - **Diagnostics.** The first persistent EAGAIN logs a one-line environment snapshot
   (`threads=... rlimit_nproc=... cgroup_pids_max=... orphan_zombies_reaped=...`) so
   `docker logs` shows whether the task limit is the real cause.
+
+## What's new in v1.4.2 — UI fixes
+
+- AWG confirmation row in Settings wraps inside its card on phones (the page was 637px wide).
+- Offline users show an honest grey dot; the clock-skew banner is gone (times come from the
+  server clock); chart colours are download = indigo / upload = orange.
+- Adding a user while viewing the second interface creates it on that interface.
+
+## What's new in v1.4.3 — fixes found by testing imported users
+
+- **Imported users with a speed limit no longer show "limit failed".** wg-easy stores an
+  `ipv6_address` for every client, even with `DISABLE_IPV6`. The panel installed an IPv6 tc
+  filter for it as the LAST step of the rule; on an IPv4-only host that step failed after the
+  IPv4 limit was already live, so the badge said "limit failed" and the speed was hidden.
+  IPv6 filters are now only created when the interface itself has an IPv6 address.
+- **No more full tc rebuild on every sync.** A tree that was built is remembered even when one
+  user's rule failed, so a persistent per-user failure stays visible but no longer tears down
+  and re-creates every user's shaping on each reconcile; the warning is logged once.
+- **Reaper race fixed** (see the PID-1 reaper note above): no more random
+  `waitid: no child processes` on short commands.
+- **No more hang on background children.** A child that keeps the output pipe open (amneziawg-go
+  with `LOG_LEVEL` set, a PostUp hook that leaves a process running) could freeze an apply —
+  at boot the panel never started serving. Output pipes are now cut 3 s after the command ends.
+- **A vanished interface comes back.** If an enabled interface loses its kernel device while the
+  panel runs (amneziawg-go killed, `ip link del`), the poller queues a reconcile; failures keep
+  retrying once a minute. Disable the interface in Settings to keep it down on purpose.
+- Add-user dialog: visible Close/Cancel, dimmed backdrop, pinned action bar, focus returns to the
+  button, page behind does not scroll (`role="dialog"`); resizing the window across the 960px
+  line while the dialog is open now updates the scroll lock instead of freezing it.
+- User page no longer overflows 320–360px phones (long public key wraps); touch targets are sized
+  by `pointer: coarse` too, so tablets and landscape phones get 44px controls.
+- **Timeouts are now honest** (found by a line-by-line re-review after the fixes above).
+  `runCmd` documented a timeout error but os/exec reports a deadline kill as a plain
+  "signal: killed" exit error, so `ip link show <dev>` being killed by its deadline was read as
+  "the command ran fine and the device is absent" — and a reconcile re-created an interface on
+  top of unknown kernel state. Deadline kills are now normalized to the timeout error, and a
+  device probe killed by ANY signal (OOM kill included) reports "kernel state unknown" instead
+  of "device absent".
+- The applier rejects a nil interface with an error instead of panicking deep inside reconcile.
 
 ## Features
 
@@ -175,12 +217,14 @@ that class of failure instead of merely displaying it:
   restore the DB, run `wgpanel import --force`, or delete the marker to re-import
 - REST-ish JSON endpoint `/api/stats` for automation; login-protected, English UI, dark theme
 - Security: argon2id password hashing, server-side sessions (HttpOnly cookie), CSRF tokens on
-  every POST, login rate limiting (5 fails → 10 min lock), strict CSP, no external requests;
+  every POST, login rate limiting (5 failed attempts per source IP → 10 min lock; attempts are
+  counted when the password check finishes, so a burst of PARALLEL requests can exceed the
+  limit — keep the panel on a trusted network, see "Deployment"), strict CSP, no external requests;
   panel.db and its WAL sidecars are forced to 0600 (they contain every private key and PSK)
 - Timezone: expiry dates, daily traffic buckets and the monthly quota window all follow the
   container timezone (`TZ`, e.g. `Asia/Tehran` — see run.sh); set `-e TZ=...` in your docker args
 - Database backup download (`VACUUM INTO` — consistent snapshot), daily-rollup pruning
-  (default: keep 400 days; configurable, admin-only action)
+  (default: keep everything — 0; set "Keep daily stats (days)" in Settings to enable pruning)
 - Versioned schema migrations (`PRAGMA user_version`, v1 = baseline, v2 = speed limits,
   v3 = AWG 3.x + one-time links, v4 = per-user AWG 3 client options) — old databases migrate
   automatically on startup
@@ -195,6 +239,11 @@ The build stage **prefers the prebuilt binary** already in this folder
 (`wgpanel-linux-amd64` / `wgpanel-linux-arm64`) and copies it into the image as-is —
 updating that file and re-running `./run.sh` is enough, no Go toolchain involved.
 Only a source-only checkout (binary removed) falls back to compiling with Go.
+
+> **Pitfall:** the committed `wgpanel-linux-amd64` is a convenience copy. After changing any
+> source file rebuild it (command below) or delete it — otherwise Docker keeps using the old
+> binary (a fresh `git clone` gives every file the same timestamp, so the build cannot tell
+> that the binary is older than the sources). `./wgpanel-linux-amd64 version` shows what it is.
 
 Or build the binary locally (needs Go 1.26+, `wireguard-tools`/`amneziawg-tools`
 installed for runtime):
@@ -234,6 +283,11 @@ The `docker run` reproduces your wg-easy setup exactly: privileged, network `VPN
 IP `172.20.20.10`, `udp/7745` forwarded, `/lib/modules`, `/dev/net/tun`, conntrack sysctls,
 `/var/docker/wg-easy/config` mounted to `/etc/wireguard`, `postup.sh` mounted to `/postup.sh`.
 The panel UI additionally listens on `tcp/51821` (mapped — change with `WGPANEL_LISTEN`).
+
+> **Security:** `run.sh` publishes the UI port on ALL host interfaces over plain HTTP, which is
+> meant for a trusted LAN only. Otherwise bind it to one address (`-p 127.0.0.1:51821:51821/tcp`
+> or your LAN IP) or put a TLS reverse proxy in front. The session cookie is only marked `Secure`
+> when the panel itself terminates TLS.
 
 ### Config paths & running awg-quick by hand
 

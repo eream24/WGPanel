@@ -41,6 +41,9 @@ func startReaper() {
 
 // reapOnce collects every currently-reapable orphaned zombie child, one pass.
 func reapOnce() {
+	// Exclusive against proc.Start: see spawnMu in proc.go.
+	spawnMu.Lock()
+	defer spawnMu.Unlock()
 	self := os.Getpid()
 	for _, pid := range zombieChildren(self) {
 		if isRegistered(pid) {
